@@ -7,9 +7,9 @@ import { deploymentGeneration } from '../utils/deployment-generation';
 import { GenerationOperationStatus,validateGenerationOperations,mergeGenerationReceipt } from './generation-governance.service';
 export interface BatchOrder {generationId:string;orderId:string;paymentAsset:string|null;paymentAmount:string;solsAmount:string;destinationInnerHash:string;expiresAt:number|null;stage:string;}
 export interface BatchInventory {inventoryId:string;currentCoinId:string;deedLauncherId:string;collectionId:string;baseUsdMinor:string;subtotalUsdMinor:string;}
-export interface BatchCatalogue {generationId:string;ready:boolean;lastCheckedAt:number;errorCode:string|null;inventory:BatchInventory[];signedPrice:any;
+export interface BatchCatalogue {generationId:string;ready:boolean;lastCheckedAt:number;errorCode:string|null;inventory:BatchInventory[];signedPrice:any;signedPricesByAsset?:Record<string,any>;
   anchorHash:string;registryCoinId:string;poolCoinId:string;statutesCoinId:string;
-  suggestedMatches?:Array<{orderIds:string[];primaryCoinIds:string[];paymentAmount:string;sourceCount:number;stage:'CANDIDATE_REQUIRES_NATIVE_REVIEW'}>;}
+  suggestedMatches?:Array<{orderIds:string[];primaryCoinIds:string[];paymentAmount:string;changeAmount?:string;sourceCount:number;stage:'CANDIDATE_REQUIRES_NATIVE_REVIEW'}>;}
 export interface BatchDesk {generationId:string;orders:BatchOrder[];catalog:BatchCatalogue|null;operations:GenerationOperationStatus[];}
 const hash=(v:string)=>/^0x[0-9a-f]{64}$/.test(v);
 @Injectable({providedIn:'root'})
