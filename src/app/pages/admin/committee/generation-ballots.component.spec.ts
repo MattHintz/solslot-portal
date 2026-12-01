@@ -1,6 +1,7 @@
 import { TestBed,fakeAsync,flushMicrotasks,tick } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Router,provideRouter } from '@angular/router';
 import { GenerationBallotsComponent } from './generation-ballots.component';
 import { GenerationBallotService,GenerationBallotReview,HolderCatalog,GenerationBallotSigningError } from '../../../services/generation-ballot.service';
 import { GenerationOperationStatus,HolderBallotOperationReview } from '../../../services/generation-governance.service';
@@ -147,6 +148,75 @@ describe('Holder voting lifecycle UX',()=>{
     const card=f.nativeElement.querySelector('[id="holder-review-'+old.packageId+'"]');
     expect(card.textContent).toContain('zero fee cap');expect(card.querySelector('a').hash).toBe('#holder-review-'+paid.packageId);
     expect(card.textContent).not.toContain('Review signed transaction for submission');expect(api.prepare).not.toHaveBeenCalled();f.destroy();
+  }));
+  it('focuses the linked ballot when its delayed review arrives and leaves focus alone on later refresh',fakeAsync(()=>{
+    const r=review();
+    const router=TestBed.inject(Router);
+    void router.navigateByUrl('/#holder-review-'+r.packageId);flushMicrotasks();
+    let finish!:(rows:GenerationBallotReview[])=>void;
+    api.list.and.returnValue(new Promise(resolve=>finish=resolve));
+    const f=create();
+    expect(f.nativeElement.textContent).toContain('Loading your saved ballot');
+    expect(api.list).toHaveBeenCalledOnceWith(r.packageId);
+    finish([r]);flushMicrotasks();f.detectChanges();
+    const card=f.nativeElement.querySelector('article.review');
+    expect(document.activeElement).toBe(card);
+    const other=card.querySelector('summary');other.focus();
+    api.list.and.resolveTo([r]);void f.componentInstance.refresh.refresh();flushMicrotasks();f.detectChanges();
+    expect(document.activeElement).toBe(other);
+    expect(api.sign).not.toHaveBeenCalled();expect(api.assemble).not.toHaveBeenCalled();f.destroy();
+  }));
+  it('offers same-tab sign-in to the exact ballot for an unknown session and recovery for a missing ballot',fakeAsync(()=>{
+    const r=review(),key=signal<string|null>(null);
+    session.pubkey=key;
+    const destination='/committee#holder-review-'+r.packageId;
+    void TestBed.inject(Router).navigateByUrl('/#holder-review-'+r.packageId);flushMicrotasks();
+    api.list.and.resolveTo([]);const f=create();
+    const link=f.nativeElement.querySelector('aside.linked-status a') as HTMLAnchorElement;
+    expect(link.target).toBe('');
+    expect(new URL(link.href).searchParams.get('returnTo')).toBe(destination);
+    expect(api.list).not.toHaveBeenCalled();
+    key.set(r.holders[0].context.owner.publicKey);f.detectChanges();flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('This ballot is unavailable for your account');
+    expect(f.nativeElement.textContent).toContain('Check for this ballot again');f.destroy();
+  }));
+  it('explains an incomplete link without sending its fragment to the API',fakeAsync(()=>{
+    void TestBed.inject(Router).navigateByUrl('/#holder-review-short');flushMicrotasks();
+    const f=create();flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('This ballot link is incomplete');
+    expect(api.list).toHaveBeenCalledOnceWith(undefined);expect(api.sign).not.toHaveBeenCalled();f.destroy();
+  }));
+  it('refreshes committee access and offers explicit wallet reauthentication if the server rejects an existing session',fakeAsync(()=>{
+    const r=review();
+    void TestBed.inject(Router).navigateByUrl('/#holder-review-'+r.packageId);flushMicrotasks();
+    const f=create(false);
+    const retry=jasmine.createSpy();f.componentInstance.refreshCommittee.subscribe(retry);
+    f.nativeElement.querySelector('.linked-status button').click();
+    expect(retry).toHaveBeenCalledTimes(1);expect(api.list).not.toHaveBeenCalled();
+    api.list.and.rejectWith(new HttpErrorResponse({status:401}));
+    f.componentRef.setInput('available',true);f.detectChanges();flushMicrotasks();f.detectChanges();
+    const link=f.nativeElement.querySelector('.linked-status a') as HTMLAnchorElement;
+    expect(new URL(link.href).searchParams.get('reauth')).toBe('1');
+    expect(new URL(link.href).searchParams.get('returnTo')).toBe('/committee#holder-review-'+r.packageId);f.destroy();
+  }));
+  it('acknowledges assembly at the ballot, restores it from server history on reload and reopens without preparing twice',fakeAsync(()=>{
+    const r=review();r.stage='READY';
+    r.signatures=r.holders.map(row=>({coinId:row.request.sgtCoinId,signedAt:r.createdAt+1}));
+    const op:GenerationOperationStatus={...confirmed(r),stage:'PREPARED',confirmedHeight:null,transactionId:null};
+    api.list.and.resolveTo([r]);api.assemble.and.resolveTo(op);
+    const f=create();flushMicrotasks();f.detectChanges();
+    const opened=jasmine.createSpy();f.componentInstance.prepared.subscribe(opened);
+    const button=Array.from<HTMLButtonElement>(f.nativeElement.querySelectorAll('article.review button'))
+      .find(el=>el.textContent?.includes('Review signed transaction'))!;
+    button.click();flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.querySelector('.transaction-feedback [role=status]').textContent).toContain('ready for submission');
+    expect(opened).toHaveBeenCalledOnceWith(op);f.destroy();
+    const again=create();again.componentRef.setInput('operations',[op]);flushMicrotasks();again.detectChanges();
+    const reopened=jasmine.createSpy();again.componentInstance.prepared.subscribe(reopened);
+    const saved=again.nativeElement.querySelector('.transaction-feedback button');
+    expect(saved.textContent).toContain('Open saved transaction');saved.click();flushMicrotasks();
+    expect(reopened).toHaveBeenCalledOnceWith(op);
+    expect(api.assemble).toHaveBeenCalledTimes(1);expect(api.sign).not.toHaveBeenCalled();again.destroy();
   }));
   it('shows full recipient vaults, whole-input weight and an assigned action without automatic signatures',fakeAsync(()=>{
     const f=create();flushMicrotasks();f.detectChanges();

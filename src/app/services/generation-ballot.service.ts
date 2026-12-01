@@ -78,7 +78,7 @@ export class GenerationBallotService {
   private readonly base=environment.faucetApi+'/admin/generation/ballots';
   private readonly cache=new Map<string,GenerationBallotReview>();
   private headers(){return new HttpHeaders({Authorization:`Bearer ${this.session.requireJwt()}`});}
-  async list():Promise<GenerationBallotReview[]> {
+  async list(linkedPackage?:string):Promise<GenerationBallotReview[]> {
     const value=await firstValueFrom(this.http.get<{generationId:string;network:string;reviews:Array<Omit<GenerationBallotReview,'holders'>>}>(this.base,{headers:this.headers()}).pipe(timeout(20_000)));
     const catalogGeneration=environment.solslotProtocol as typeof environment.solslotProtocol & {generationId?:string};
     if(value.generationId!==catalogGeneration.generationId || value.network!=='testnet11' || !Array.isArray(value.reviews) || value.reviews.length>50)
@@ -95,6 +95,18 @@ export class GenerationBallotService {
       if(old){const {holders:previous,...oldSummary}=old;if(fixed(oldSummary)!==fixed(summary))throw new Error('Saved holder review changed.');}
       this.cache.set(result.packageId,result);return result;
     }));
+    // Shared links can outlive the fifty most recent reviews.
+    if(linkedPackage && /^0x[0-9a-f]{64}$/.test(linkedPackage) && !reviews.some(r=>r.packageId===linkedPackage)){
+      try{
+        const linked=validateGenerationBallot(await firstValueFrom(this.http.get<GenerationBallotReview>(
+          `${this.base}/${linkedPackage}`,{headers:this.headers()}).pipe(timeout(20_000))));
+        if(linked.packageId!==linkedPackage || linked.generationId!==value.generationId || linked.network!==value.network)
+          throw new Error('The response belongs to a different holder review.');
+        reviews.unshift(linked);
+      }catch(error){
+        if(!(error instanceof HttpErrorResponse) || ![403,404].includes(error.status))throw error;
+      }
+    }
     // This is a bounded convenience cache of public proofs, never an authority
     // or a business journal. Retained server evidence is not removed here.
     for(const key of this.cache.keys())if(!reviews.some(r=>r.packageId===key))this.cache.delete(key);

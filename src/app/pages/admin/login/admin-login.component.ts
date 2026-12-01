@@ -224,7 +224,7 @@ export class AdminLoginComponent {
     // If the user reloads /admin/login while already authenticated, send
     // them straight to the dashboard.  Avoids the awkward "you're already
     // signed in but the page still shows the connect screen" state.
-    if (this.session.isAuthenticated()) {
+    if (this.session.isAuthenticated() && this.activatedRoute.snapshot.queryParamMap.get('reauth') !== '1') {
       this.router.navigateByUrl(this.targetUrl());
     }
   }
@@ -318,7 +318,7 @@ export class AdminLoginComponent {
         jwt: apiSession.jwt,
       });
 
-      this.status.set('Signed in. Opening your task list...');
+      this.status.set('Signed in. Opening your requested page…');
       await this.router.navigateByUrl(this.targetUrl());
     } catch (e) {
       this.journey.noteAssetFailure(e);
@@ -338,7 +338,12 @@ export class AdminLoginComponent {
     const raw = this.activatedRoute.snapshot.queryParamMap.get('returnTo');
     if (!raw) return '/admin';
     const path = raw.split(/[?#]/, 1)[0];
-    if (path === '/committee') return raw;
+    if (path === '/committee') {
+      const fragment = this.activatedRoute.snapshot.fragment;
+      if (!raw.includes('#') && fragment && /^holder-review-0x[0-9a-f]{64}$/.test(fragment))
+        return raw + '#' + fragment;
+      return raw;
+    }
     if ((path === '/admin' || path.startsWith('/admin/')) && !path.startsWith('/admin/login')) {
       return raw;
     }

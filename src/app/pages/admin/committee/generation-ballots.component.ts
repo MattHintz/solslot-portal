@@ -1,6 +1,9 @@
 import { CommonModule,DOCUMENT } from '@angular/common';
+import { ActivatedRoute,Router,RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { HttpErrorResponse } from '@angular/common/http';
 import { committeeDate,committeeProposalTitle } from '../../../utils/committee-decision-labels';
-import { ChangeDetectionStrategy,Component,computed,effect,inject,input,OnInit,output,signal,untracked } from '@angular/core';
+import { afterRenderEffect,ChangeDetectionStrategy,Component,computed,effect,ElementRef,inject,input,OnInit,output,signal,untracked,viewChild,viewChildren } from '@angular/core';
 import { GenerationBallotService,GenerationBallotReview,HolderBallotRequest,HolderCatalog,HolderRow,GenerationBallotSigningError } from '../../../services/generation-ballot.service';
 import { GenerationConsentReview } from '../../../services/generation-consent.service';
 import { GenerationChainSnapshot,GenerationOperationStatus } from '../../../services/generation-governance.service';
@@ -13,7 +16,7 @@ import { deploymentGeneration } from '../../../utils/deployment-generation';
 import { GenerationAssetIntentComponent } from '../../../components/admin-workspace/generation-asset-intent.component';
 import { governedBillLabel } from '../../../utils/generation-governed-bill';
 
-@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,AdminRefreshStatusComponent,GenerationAssetIntentComponent],providers:[AdminStatusRefresh],
+@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent],providers:[AdminStatusRefresh],
   templateUrl:'./generation-ballots.component.html',styleUrl:'./generation-ballots.component.scss',changeDetection:ChangeDetectionStrategy.OnPush})
 export class GenerationBallotsComponent implements OnInit {
   readonly proposalLabel=governedBillLabel;
@@ -21,6 +24,12 @@ export class GenerationBallotsComponent implements OnInit {
   readonly chicagoDate=committeeDate;
   private readonly api=inject(GenerationBallotService);
   private readonly document=inject(DOCUMENT);
+  private readonly route=inject(ActivatedRoute);
+  private readonly router=inject(Router);
+  private readonly fragment=toSignal(this.route.fragment);
+  readonly linkedPackage=computed(()=>/^holder-review-(0x[0-9a-f]{64})$/.exec(this.fragment()??'')?.[1]);
+  readonly incompleteLink=computed(()=>this.fragment()?.startsWith('holder-review-') && !this.linkedPackage());
+  readonly linkedReturn=computed(()=>'/committee#holder-review-'+this.linkedPackage());
   readonly session=inject(AdminSessionService);
   private readonly chia=inject(ChiaWalletService);
   readonly refresh=inject(AdminStatusRefresh);
@@ -32,9 +41,29 @@ export class GenerationBallotsComponent implements OnInit {
   readonly executionEnabled=input(false);
   readonly operations=input<GenerationOperationStatus[]>([]);
   readonly prepared=output<GenerationOperationStatus>();
+  readonly refreshCommittee=output<void>();
   readonly catalog=signal<HolderCatalog|null>(null);
   readonly reviews=signal<GenerationBallotReview[]>([]);
   readonly selected=signal<GenerationBallotReview|null>(null);
+  readonly linkedRead=signal<{id:string|undefined;key:string;token:string}|null>(null);
+  readonly linkedReadComplete=computed(()=>{
+    const read=this.linkedRead();
+    return !!read && read.id===this.linkedPackage() && read.key===this.session.pubkey() && read.token===this.session.jwt();
+  });
+  readonly loginExpired=signal(false);
+  readonly linkedFound=computed(()=>this.reviews().some(r=>r.packageId===this.linkedPackage()));
+  private readonly cards=viewChildren<ElementRef<HTMLElement>>('reviewCard');
+  private readonly recovery=viewChild<ElementRef<HTMLElement>>('linkedRecovery');
+  private readonly heading=viewChild<ElementRef<HTMLElement>>('holderHeading');
+  private focused:HTMLElement|undefined;
+  private readonly focusLinked=afterRenderEffect(()=>{
+    const id=this.linkedPackage();
+    const card=id && this.cards().find(ref=>ref.nativeElement.id==='holder-review-'+id);
+    const target=(card || this.recovery() || (this.fragment()==='holder-title'?this.heading():undefined))?.nativeElement;
+    if(target && target!==this.focused)this.focus(target);
+    if(!target)this.focused=undefined;
+  });
+  private readonly recentOperation=signal<GenerationOperationStatus|null>(null);
   readonly coinIds=signal<string[]>([]);
   readonly selectionLimit=32;
   readonly busy=signal<'PREPARING'|'SIGNING'|'ASSEMBLING'|null>(null);
@@ -101,12 +130,19 @@ export class GenerationBallotsComponent implements OnInit {
     this.catalog()!.votingClosesAt!*1000>this.refresh.now() &&
     (this.selectedVoteSponsorship()?!this.fundedVoteReview():this.operatorFeeAvailable()));
   private readonly refreshStarted=signal(false);
-  private refreshedSession:{key:string;token:string}|null=null;
+  private refreshedSession:{key:string;token:string;target:string|undefined}|null=null;
   private readonly readyRefresh=effect(()=>{
     const key=this.available()?this.session.pubkey():null,token=key?this.session.jwt():null;
     if(!this.refreshStarted())return;
+    const history=this.linkedRead();
+    if(history && (!this.session.jwt() || history.key!==this.session.pubkey())){
+      this.linkedRead.set(null);this.reviews.set([]);this.selected.set(null);
+      this.catalog.set(null);this.catalogSession.set(null);this.recentOperation.set(null);this.loginExpired.set(false);
+    }
     if(!key || !token){this.refreshedSession=null;return;}
-    if(this.refreshedSession?.key===key && this.refreshedSession.token===token || this.busy() || this.refresh.refreshing())return;
+    const target=this.linkedPackage(),last=this.refreshedSession;
+    if(this.busy() || this.refresh.refreshing())return;
+    if(last?.key===key && last.token===token && (last.target===target || !target || this.reviews().some(r=>r.packageId===target)))return;
     // Access often becomes ready after this child mounts. Load saved requests
     // immediately, without waiting for the next poll or opening any wallet.
     untracked(()=>{void this.refresh.refresh();});
@@ -120,24 +156,33 @@ export class GenerationBallotsComponent implements OnInit {
   private savePending(request:HolderBallotRequest|null):void {
     this.pending.set(request);try{if(request)sessionStorage.setItem(this.storageKey(),JSON.stringify(request));else sessionStorage.removeItem(this.storageKey());}catch{/* Server review remains authoritative. */}
   }
+  retryLinked():void {
+    if(!this.available())this.refreshCommittee.emit();
+    else void this.refresh.refresh();
+  }
   ngOnInit():void {
     this.refresh.start(async()=>{
       if(!this.available() || !this.session.pubkey() || !this.session.jwt())return;
-      const readSession={key:this.session.pubkey()!,token:this.session.jwt()!,generation:deploymentGeneration()};
+      const readSession={key:this.session.pubkey()!,token:this.session.jwt()!,generation:deploymentGeneration(),target:this.linkedPackage()};
       this.refreshedSession=readSession;
       const assertReadSession=()=>{
         if(!this.available() || readSession.key!==this.session.pubkey() || readSession.token!==this.session.jwt() ||
           readSession.generation!==deploymentGeneration())throw new Error('The review-loading session changed.');
       };
-      const results=await Promise.allSettled([this.api.list(),this.api.holdings()]);
+      const results=await Promise.allSettled([this.api.list(readSession.target),this.api.holdings()]);
       assertReadSession();
       if(results[0].status==='fulfilled'){
+        this.loginExpired.set(false);
+        this.linkedRead.set({id:readSession.target,key:readSession.key,token:readSession.token});
         const previous=new Map(this.reviews().map(r=>[r.packageId,r]));
         const reviews=results[0].value.map(r=>this.merge(previous.get(r.packageId),r));this.reviews.set(reviews);
         const selected=this.selected();if(selected){const next=reviews.find(r=>r.packageId===selected.packageId);if(next)this.selected.set(this.merge(selected,next));}
         const pending=this.pending(),saved=pending && reviews.find(r=>r.request.requestKey===pending.requestKey);
         if(saved && !this.busy()){this.remember(saved);this.savePending(null);}
-      }else throw results[0].reason;
+      }else{
+        this.loginExpired.set(results[0].reason instanceof HttpErrorResponse && results[0].reason.status===401);
+        throw results[0].reason;
+      }
       if(results[1].status==='fulfilled'){this.catalogSession.set(readSession);this.catalog.set(results[1].value);}
       else throw results[1].reason;
     },()=>!this.session.pubkey() || !this.session.jwt()?'Sign in to load your saved reviews.':
@@ -158,20 +203,35 @@ export class GenerationBallotsComponent implements OnInit {
     this.reviews.update(rows=>[next,...rows.filter(r=>r.packageId!==next.packageId)].slice(0,50));this.selected.set(next);
   }
   expired(r:GenerationBallotReview):boolean {return r.stage==='EXPIRED' || this.refresh.now()>=r.expiresAt*1000;}
+  private matchesReceipt(r:GenerationBallotReview,op:GenerationOperationStatus):boolean {
+    const saved=op.review;
+    return !!saved && (saved.kind==='OPEN_PROPOSAL' || saved.kind==='CAST_VOTE') &&
+      op.kind===r.kind && op.network===r.network &&
+      op.generationId===r.generationId && saved.generationId===r.generationId && saved.kind===r.kind &&
+      saved.packageId===r.packageId && saved.requestKey===`ballot:${r.packageId}` && saved.proposalId===r.proposalId &&
+      saved.selectedWeight===r.selectedWeight && saved.snapshotRoot===r.snapshotRoot &&
+      saved.eligibleSupply===r.eligibleSupply && saved.requiredVotes===r.requiredVotes && saved.votingClosesAt===r.votingClosesAt &&
+      Number(op.feeCapMojos)===Number(r.feeCapMojos) && saved.feeCapMojos===Number(r.feeCapMojos) &&
+      canonicalConsent(saved.selected)===canonicalConsent(r.request.selected);
+  }
   confirmedReceipt(r:GenerationBallotReview):GenerationOperationStatus|undefined {
-    return this.operations().find(op=>{
-      const saved=op.review;
-      return !!saved && (saved.kind==='OPEN_PROPOSAL' || saved.kind==='CAST_VOTE') &&
-        op.stage==='CONFIRMED' && op.kind===r.kind && op.network===r.network &&
-        op.generationId===r.generationId && saved.generationId===r.generationId && saved.kind===r.kind &&
-        !!op.transactionId && /^0x[0-9a-f]{64}$/.test(op.transactionId) &&
-        Number.isSafeInteger(op.confirmedHeight) && op.confirmedHeight!>0 &&
-        saved.packageId===r.packageId && saved.requestKey===`ballot:${r.packageId}` && saved.proposalId===r.proposalId &&
-        saved.selectedWeight===r.selectedWeight && saved.snapshotRoot===r.snapshotRoot &&
-        saved.eligibleSupply===r.eligibleSupply && saved.requiredVotes===r.requiredVotes && saved.votingClosesAt===r.votingClosesAt &&
-        Number(op.feeCapMojos)===Number(r.feeCapMojos) && saved.feeCapMojos===Number(r.feeCapMojos) &&
-        canonicalConsent(saved.selected)===canonicalConsent(r.request.selected);
-    });
+    return this.operations().find(op=>this.matchesReceipt(r,op) && op.stage==='CONFIRMED' &&
+      !!op.transactionId && /^0x[0-9a-f]{64}$/.test(op.transactionId) && Number.isSafeInteger(op.confirmedHeight) && op.confirmedHeight!>0);
+  }
+  savedOperation(r:GenerationBallotReview):GenerationOperationStatus|undefined {
+    const current=this.operations().find(op=>this.matchesReceipt(r,op));
+    const recent=this.recentOperation();
+    return current ?? (recent && this.matchesReceipt(r,recent)?recent:undefined);
+  }
+  operationProgress(op:GenerationOperationStatus):string {
+    switch(op.stage){
+      case 'PREPARED':return 'Transaction prepared. It is saved and ready for submission.';
+      case 'DISPATCHING':return 'Submission started. The desk is checking this saved transaction.';
+      case 'RECONCILING':return 'The desk is checking the outcome of this saved transaction.';
+      case 'SUBMITTED':return 'Transaction submitted. Waiting for Chia to confirm.';
+      case 'EXPIRED_RECONCILED':return 'This transaction expired. Open the saved record for its outcome.';
+      default:return 'Open the saved transaction to check its receipt.';
+    }
   }
   displayHolders(r:GenerationBallotReview):HolderRow[]{
     const priority=(row:HolderRow)=>Number(this.assigned(row) && !this.signed(r,row));
@@ -186,10 +246,25 @@ export class GenerationBallotsComponent implements OnInit {
   }
   assigned(row:HolderRow):boolean {return this.session.pubkey()===row.context.owner.publicKey;}
   walletLabel(row:HolderRow):string {return row.context.owner.authType===3?'browser wallet':this.chia.connectionKind()==='goby'?'Goby':'Sage';}
+  private focus(element:HTMLElement):void {
+    this.focused=element;
+    element.scrollIntoView({block:'start'});
+    element.focus({preventScroll:true});
+  }
+  private linkToReview(packageId:string):Promise<boolean> {
+    const fragment='holder-review-'+packageId;
+    if(this.route.snapshot.fragment!==fragment)
+      return this.router.navigate([],{relativeTo:this.route,fragment,queryParamsHandling:'preserve',replaceUrl:true});
+    return Promise.resolve(true);
+  }
   openReview(event:Event,packageId:string):void {
     if(event instanceof MouseEvent && (event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey))return;
     const review=this.document.getElementById('holder-review-'+packageId);if(!review)return;
-    event.preventDefault();review.scrollIntoView({block:'start'});review.focus({preventScroll:true});
+    event.preventDefault();this.focus(review);this.linkToReview(packageId);
+  }
+  async openOperation(r:GenerationBallotReview,op:GenerationOperationStatus):Promise<void> {
+    await this.linkToReview(r.packageId);
+    this.prepared.emit(op);
   }
   reviewHref(r:GenerationBallotReview):string {
     const location=this.document.location;
@@ -227,7 +302,10 @@ export class GenerationBallotsComponent implements OnInit {
     const req=this.pending();if(!req || this.busy() || this.pendingNeedsFunding())return;
     if(req.kind==='CAST_VOTE' && !this.voteRequestFunded(req))return;
     this.busy.set('PREPARING');this.error.set(null);
-    try{this.remember(await this.api.prepare(structuredClone(req),req.kind==='OPEN_PROPOSAL'?this.consent()??undefined:undefined));this.savePending(null);}
+    try{
+      const saved=await this.api.prepare(structuredClone(req),req.kind==='OPEN_PROPOSAL'?this.consent()??undefined:undefined);
+      this.remember(saved);this.savePending(null);this.linkToReview(saved.packageId);
+    }
     catch{this.error.set('We couldn’t complete preparation. Recover this same review before starting another. Your signatures and prior transactions are retained.');}
     finally{this.busy.set(null);await this.refresh.refresh();}
   }
@@ -250,8 +328,14 @@ export class GenerationBallotsComponent implements OnInit {
   async sign(r:GenerationBallotReview,row:HolderRow):Promise<void> {
     if(this.busy() || this.expired(r) || this.signed(r,row) || !this.assigned(row) || !this.available() || !this.isCurrent() ||
       !this.voteRequestFunded(r.request))return;
+    const owner=this.session.pubkey(),token=this.session.jwt();
     this.selected.set(r);this.signingWallet.set(this.walletLabel(row));this.busy.set('SIGNING');this.error.set(null);
-    try{this.remember(await this.api.sign(r,row.request.sgtCoinId));}
+    try{
+      const signed=await this.api.sign(r,row.request.sgtCoinId);
+      if(this.session.pubkey()===owner && this.session.jwt()===token){
+        this.remember(signed);this.linkToReview(r.packageId);
+      }
+    }
     catch(error){this.error.set(error instanceof GenerationBallotSigningError ? error.message :
       'The signature was not completed. Check the pending wallet request, then refresh this saved review. A lost response does not erase a recorded signature.');}
     finally{this.busy.set(null);await this.refresh.refresh();}
@@ -260,8 +344,14 @@ export class GenerationBallotsComponent implements OnInit {
     if(this.busy() || this.expired(r) || r.stage!=='READY' ||
       !this.voteRequestFunded(r.request) ||
       (r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && (!this.operatorFeeAvailable() || this.matchesOpeningSponsorship(r))))return;
-    this.busy.set('ASSEMBLING');this.error.set(null);
-    try{this.prepared.emit(await this.api.assemble(r));}
+    const saved=this.savedOperation(r);
+    if(saved){this.openOperation(r,saved);return;}
+    this.selected.set(r);this.busy.set('ASSEMBLING');this.error.set(null);
+    try{
+      const op=await this.api.assemble(r);
+      this.recentOperation.set(op);
+      await this.openOperation(r,op);
+    }
     catch{this.error.set('The exact transaction could not be prepared. Keep this review and check saved transactions before retrying.');}
     finally{this.busy.set(null);await this.refresh.refresh();}
   }
