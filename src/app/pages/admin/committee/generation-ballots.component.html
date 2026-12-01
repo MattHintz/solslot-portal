@@ -1,11 +1,36 @@
 <section class="consent-desk ballot-desk" aria-labelledby="holder-title" [attr.aria-busy]="!!busy()">
   <header><p class="eyebrow">{{snapshot()?.proposal?'Holder voting':consent()?'Proposal sponsorship':'SGT participation'}}</p>
-    <h2 id="holder-title">{{snapshot()?.proposal?'Vote with your SGT':consent()?'Help open this proposal':'Your SGT votes'}}</h2>
+    <h2 #holderHeading id="holder-title" tabindex="-1">{{snapshot()?.proposal?'Vote with your SGT':consent()?'Help open this proposal':'Your SGT votes'}}</h2>
     <p>Each selected holding counts in full. You retain ownership while it is locked to the proposal.</p></header>
+  @if(incompleteLink() || linkedPackage() && !linkedFound()){
+    <aside #linkedRecovery tabindex="-1" class="notice linked-status" aria-label="Saved holder review" aria-live="polite">
+      @if(incompleteLink()){
+        <strong>This ballot link is incomplete</strong>
+        <p>Use the full link from the proposal, or find your assigned review on this desk.</p>
+        @if(!session.pubkey() || !session.jwt()){
+          <a routerLink="/admin/login" [queryParams]="{returnTo:'/committee#holder-title'}">Sign in to find my reviews</a>
+        }
+      }@else if(!session.pubkey() || !session.jwt() || loginExpired()){
+        <strong>Sign in to open your saved ballot</strong>
+        <p>Use the wallet assigned to this holding. You’ll return to this ballot after sign-in.</p>
+        <a routerLink="/admin/login" [queryParams]="{returnTo:linkedReturn(),reauth:loginExpired()?'1':null}">Sign in to this ballot</a>
+      }@else if(linkedReadComplete()){
+        <strong>This ballot is unavailable for your account</strong>
+        <p>Check the link and the wallet you used to sign in. Your other saved reviews appear below.</p>
+        <button type="button" (click)="refresh.refresh()" [disabled]="refresh.refreshing()">Check for this ballot again</button>
+        <a routerLink="/admin/login" [queryParams]="{returnTo:linkedReturn(),reauth:'1'}">Choose a different wallet</a>
+      }@else if(refresh.error() || !available()){
+        <strong>Waiting for access to your ballot</strong>
+        <p>The desk is checking committee history. You can retry or reconnect your assigned wallet.</p>
+        <button type="button" (click)="retryLinked()" [disabled]="refresh.refreshing()">Retry ballot check</button>
+        <a routerLink="/admin/login" [queryParams]="{returnTo:linkedReturn(),reauth:'1'}">Reconnect for this ballot</a>
+      }@else{<strong>Loading your saved ballot…</strong>}
+    </aside>
+  }
   <solslot-admin-refresh-status [state]="refresh" />
   @if(busy()){<p class="active-wait" role="status"><span class="spinner" aria-hidden="true"></span>
     {{busy()==='SIGNING'?'Open '+signingWallet()+' and approve the pending SGT signature request.':busy()==='PREPARING'?'Checking the confirmed holdings and saving your exact selection…':'Saving the exact signed transaction. Submission is a separate step…'}}</p>}
-  @if(error()){<p class="notice" role="status">{{error()}}</p>}
+  @if(error() && !selected()){<p class="notice" role="status">{{error()}}</p>}
   @if(pending() && !busy()){
     @if(pendingNeedsFunding()){
       <p>The pending request has a zero fee cap. Saved signature receipts appear below when committee history refreshes.</p>
@@ -73,7 +98,7 @@
     </div>
   }
   @for(r of reviews(); track r.packageId){
-    <article class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r) && !confirmedReceipt(r)"><p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Testnet11</p>
+    <article #reviewCard class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r) && !confirmedReceipt(r)"><p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Testnet11</p>
       <h3 class="decision-title">{{proposalTitle(r.generationId,r.proposal)}}</h3>
       <p class="decision-purpose">{{r.kind==='OPEN_PROPOSAL'?'Open the holder vote and support this proposal.':'Cast a yes vote for this proposal.'}}
         The selected holdings total {{r.selectedWeight | number}} SGT.</p>
@@ -125,7 +150,19 @@
           <dl><dt>Holder vault</dt><dd><code>{{row.context.vault.launcherId}}</code></dd></dl>
         </details>
       }
-      @if(r.stage==='READY' && !expired(r) && !confirmedReceipt(r)){
+      @if(selected()?.packageId===r.packageId){
+        @if(error()){<p class="notice" role="alert">{{error()}}</p>}
+        @else if(busy()==='SIGNING'){<p role="status">Waiting for your signature in {{signingWallet()}}…</p>}
+        @else if(busy()==='ASSEMBLING'){<p role="status">Saving your signed transaction…</p>}
+      }
+      @if(savedOperation(r); as op){
+        @if(!confirmedReceipt(r)){
+          <div class="transaction-feedback">
+            <p role="status">{{operationProgress(op)}}</p>
+            <button type="button" (click)="openOperation(r,op)">Open saved transaction</button>
+          </div>
+        }
+      }@else if(r.stage==='READY' && !expired(r)){
         @if(matchesOpeningSponsorship(r) && r.feeCapMojos==='0'){
           @if(fundedReview(); as funded){
             <p>This signed review has a zero fee cap.</p>

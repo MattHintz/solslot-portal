@@ -61,6 +61,28 @@ describe('Administrator browser wallet selection', () => {
     returned.destroy();
   });
 
+  it('preserves the exact holder ballot after an explicit wallet reconnection', async () => {
+    const route=TestBed.inject(ActivatedRoute);
+    const fragment='holder-review-0x'+'fb'.repeat(32);
+    route.snapshot.queryParams={returnTo:'/committee',reauth:'1'};
+    route.snapshot.fragment=fragment;
+    const session=TestBed.inject(AdminSessionService) as any;
+    spyOn(session,'isAuthenticated').and.returnValue(true);
+    session.loginWithWallet=jasmine.createSpy().and.resolveTo();
+    const backend=TestBed.inject(AdminBackendAuthService) as any;
+    backend.requestChallenge=async()=>({typed_data:{},nonce:'synthetic'});
+    backend.login=async()=>({authority_slot:1,expires_at:1234,jwt:'synthetic'});
+    const evm=TestBed.inject(EvmWalletService);
+    spyOn(evm,'signTypedData').and.resolveTo('0x11');spyOn(evm,'recoverCompressedPubkey').and.returnValue('0x02');
+    const navigate=spyOn(TestBed.inject(Router),'navigateByUrl').and.resolveTo(true);
+    const login=TestBed.createComponent(AdminLoginComponent);
+    expect(navigate).not.toHaveBeenCalled();
+    announce(metamask,'MetaMask');await login.componentInstance.connectInjected(login.componentInstance.browserWallets().find(w=>w.label==='MetaMask')!);
+    await login.componentInstance.signIn();
+    expect(session.loginWithWallet).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledOnceWith('/committee#'+fragment);
+    login.destroy();
+  });
   it('uses the selected extension when another provider owns the read-only default', async () => {
     announce(metamask, 'MetaMask');
     announce({request: () => Promise.resolve([])}, 'Late wallet');

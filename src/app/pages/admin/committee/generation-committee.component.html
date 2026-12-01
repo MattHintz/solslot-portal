@@ -15,11 +15,11 @@
   <solslot-generation-consents [snapshot]="snapshot()" [isCurrent]="isCurrent()"
     [available]="!!operations()?.available" [maximumFee]="operations()?.maximumFeeMojos ?? '0'" (preparedPause)="resumeSaved($event)" (sponsorReview)="sponsorshipConsent.set($event)" />
   <solslot-generation-ballots [snapshot]="snapshot()" [consent]="sponsorshipConsent()" [isCurrent]="isCurrent()"
-    [available]="!!operations()?.available" [maximumFee]="operations()?.maximumFeeMojos ?? '0'" [executionEnabled]="!!operations()?.executionEnabled" [operations]="operations()?.operations ?? []" (prepared)="resumeSaved($event)" />
+    [available]="!!operations()?.available" [maximumFee]="operations()?.maximumFeeMojos ?? '0'" [executionEnabled]="!!operations()?.executionEnabled" [operations]="operations()?.operations ?? []" (prepared)="openBallotTransaction($event)" (refreshCommittee)="refresh.refresh()" />
   @if(reviewRequest() || preparedAction()){
     <section class="status-card action-review" aria-labelledby="action-review-title" [attr.aria-busy]="!!pendingAction()">
       <p class="eyebrow">Review chain action · Testnet11</p>
-      <h2 id="action-review-title">{{operationLabel(preparedAction()?.kind || reviewRequest()!.kind)}}</h2>
+      <h2 #actionTitle id="action-review-title" tabindex="-1">{{operationLabel(preparedAction()?.kind || reviewRequest()!.kind)}}</h2>
       @if(reviewedParameters(); as p){
         <p><strong>Approved fee: {{p.values[2]/100 | number:'1.0-2'}}% total</strong> · {{p.values[4]/100 | number:'1.0-2'}}% to SGT rewards · {{p.values[3]/100 | number:'1.0-2'}}% to the protocol.</p>
         <dl class="evidence"><dt>Valuation validity</dt><dd>{{p.values[0] | number}} seconds</dd>

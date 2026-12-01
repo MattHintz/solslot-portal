@@ -1,5 +1,7 @@
 import { TestBed, fakeAsync, flushMicrotasks, tick } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
+import { GenerationBallotsComponent } from './generation-ballots.component';
 import { GenerationSolsBatchesService } from '../../../services/generation-sols-batches.service';
 import { provideRouter } from '@angular/router';
 import { GenerationCommitteeComponent } from './generation-committee.component';
@@ -143,6 +145,20 @@ describe('Generation committee evidence and refresh',()=>{
     operations:[{generationId:hash('a'),network:'testnet11',operationId:hash('1'),kind:'ACTIVATE_UPGRADE',intentHash:hash('2'),
       stage:'RECONCILING',transactionId:hash('3'),feeCapMojos:'1000',createdAt:100,updatedAt:101,lastCheckedAt:null,
       errorCode:'RECONCILIATION_REQUIRED',confirmedHeight:null,nextAction:'CHECK_SAVED_TRANSACTION',pollAfterSeconds:5}]});
+  it('moves keyboard focus to a holder’s saved transaction only when the holder opens it',fakeAsync(()=>{
+    const batch=saved();
+    const op=batch.operations[0];
+    op.kind='CAST_VOTE';op.stage='PREPARED';op.transactionId=null;op.errorCode=null;
+    api.operations.and.resolveTo(batch);
+    const f=TestBed.createComponent(GenerationCommitteeComponent);f.detectChanges();flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.querySelector('#action-review-title')).toBeNull();
+    f.debugElement.query(By.directive(GenerationBallotsComponent)).componentInstance.prepared.emit(op);
+    f.detectChanges();flushMicrotasks();f.detectChanges();
+    const title=f.nativeElement.querySelector('#action-review-title');
+    expect(title.textContent).toContain('vote');
+    expect(document.activeElement).toBe(title);
+    expect(api.prepare).not.toHaveBeenCalled();expect(api.submit).not.toHaveBeenCalled();f.destroy();
+  }));
   it('retains a saved transaction on a lost status response and never offers a duplicate submission',fakeAsync(()=>{
     api.operations.and.resolveTo(saved());
     const f=TestBed.createComponent(GenerationCommitteeComponent);f.detectChanges();flushMicrotasks();f.detectChanges();

@@ -28,6 +28,25 @@ describe('Durable holder signature service',()=>{
   });
   afterEach(()=>{http.verify();if(previous.generationId===undefined)delete runtime.generationId;else runtime.generationId=previous.generationId;
     runtime.generationBindingsVerified=previous.verified;runtime.generationHolderBindings=previous.bindings;});
+  it('retrieves the linked review outside recent history using the active session',fakeAsync(()=>{
+    const r=review();let result:GenerationBallotReview[]=[];
+    void service.list(r.packageId).then(rows=>result=rows);
+    http.expectOne(base).flush({generationId:r.generationId,network:r.network,reviews:[]});flushMicrotasks();
+    const request=http.expectOne(base+'/'+r.packageId);
+    expect(request.request.method).toBe('GET');expect(request.request.headers.has('Authorization')).toBeTrue();
+    request.flush(r);flushMicrotasks();expect(result.map(row=>row.packageId)).toEqual([r.packageId]);
+  }));
+  it('handles a missing linked review and rejects a response for a different link',fakeAsync(()=>{
+    const r=review(),other='0x'+'bd'.repeat(32);
+    for(const missing of [true,false]){
+      let rows:GenerationBallotReview[]|undefined,error:unknown;
+      void service.list(other).then(v=>rows=v,e=>error=e);
+      http.expectOne(base).flush({generationId:r.generationId,network:r.network,reviews:[]});flushMicrotasks();
+      const request=http.expectOne(base+'/'+other);
+      if(missing)request.flush(null,{status:404,statusText:'Not found'});else request.flush(r);
+      flushMicrotasks();if(missing)expect(rows).toEqual([]);else expect(error).toBeTruthy();
+    }
+  }));
   it('fetches an immutable proof once and polls thin receipts without wallet or assembly actions',fakeAsync(()=>{
     const r=review(),{holders,...summary}=r;let result:GenerationBallotReview[]=[];
     void service.list().then(v=>result=v);http.expectOne(base).flush({generationId:r.generationId,network:'testnet11',reviews:[summary]});flushMicrotasks();

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { GenerationGovernanceService, GenerationGovernanceStatus,GenerationOperations,GenerationOperationStatus,
   MaintenanceKind,MaintenanceRequest,GovernedAction,RewardEpochIntent,RewardClaimIntent,RewardProgressIntent,mergeGenerationReceipt,sponsoredKinds } from '../../../services/generation-governance.service';
@@ -243,6 +243,17 @@ export class GenerationCommitteeComponent implements OnInit {
   }
   submissionEnabled(op:GenerationOperationStatus):boolean {
     return !!this.operations()?.executionEnabled || !!this.sponsoredSubmission(op);
+  }
+  private readonly injector=inject(Injector);
+  private readonly actionTitle=viewChild<ElementRef<HTMLElement>>('actionTitle');
+  openBallotTransaction(op:GenerationOperationStatus):void {
+    this.resumeSaved(op);
+    afterNextRender(()=>{
+      if(this.preparedAction()?.operationId!==op.operationId)return;
+      const title=this.actionTitle()?.nativeElement;
+      title?.scrollIntoView({block:'center'});
+      title?.focus({preventScroll:true});
+    },{injector:this.injector});
   }
   resumeSaved(op:GenerationOperationStatus):void {
     if(this.pendingAction() || op.kind==='CREATE_RECIPIENT_VAULT')return;
