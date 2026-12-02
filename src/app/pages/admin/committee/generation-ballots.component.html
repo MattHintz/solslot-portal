@@ -123,7 +123,9 @@
       @if(isJointOpening(r) && !expired(r) && !confirmedReceipt(r)){
         <p>Both holders can sign before the clock starts. Once the opening confirms, each signature counts as a yes vote. Each holder signs once for this step.</p>
       }
-      @if(matchesOpeningSponsorship(r) && r.feeCapMojos==='1000000000'){
+      @if(isSavedJointOpening(r) && r.stage==='READY'){
+        <p>Both holders signed this opening. The saved review allows up to 0.001 TXCH. The owner can review the actual network fee before submitting.</p>
+      }@else if(matchesOpeningSponsorship(r) && r.feeCapMojos==='1000000000'){
         <p>Organization-funded opening · maximum network fee 0.001 TXCH (1,000,000,000 mojos). Funding expires {{openingSponsorship()!.expiresAt*1000 | date:'MMM d, h:mm a'}} in your local time.</p>
       }@else if(r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='1000000000' && !operatorFeeAvailable()){
         <p>This saved opening has a maximum network fee of 0.001 TXCH. The fee operator is offline and this session has no current funding offer for the review.</p>
@@ -195,7 +197,7 @@
           <p>This saved vote has a zero fee cap. Your signature remains visible. Choose the designated holding above to review the organization-funded vote.</p>
         }@else if(r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && !operatorFeeAvailable()){
           <p>This signed review has a zero fee cap. Opening funding is unavailable. Your signature remains recorded here. Check opening funding before preparing a new review.</p>
-        }@else if(r.kind==='OPEN_PROPOSAL' && catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && session.authoritySlot()!==0){
+        }@else if((isSavedJointOpening(r) || r.kind==='OPEN_PROPOSAL' && catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId) && session.authoritySlot()!==0){
           <p role="status">Both holder signatures are saved. The owner administrator can now submit the opening.</p>
         }@else{
           <p role="status">All selected holder signatures are saved. Review the exact transaction next.</p>
