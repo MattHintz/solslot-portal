@@ -1,5 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy,Component,computed,effect,inject,input,OnInit,output,signal,untracked } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { of } from 'rxjs';
+import { ChangeDetectionStrategy,Component,computed,effect,afterRenderEffect,ElementRef,viewChild,viewChildren,inject,input,OnInit,output,signal,untracked } from '@angular/core';
 import { GenerationConsentService,GenerationConsentRequest,GenerationConsentReview,GenerationConsentSigningError } from '../../../services/generation-consent.service';
 import { GenerationChainSnapshot,GenerationOperationStatus } from '../../../services/generation-governance.service';
 import { AdminSessionService } from '../../../services/admin-session.service';
@@ -13,8 +16,9 @@ import { deploymentGeneration } from '../../../utils/deployment-generation';
 import { committeeDate,committeeDollars,committeeProposalTitle,isEastmorelandValuation } from '../../../utils/committee-decision-labels';
 import { governedBillLabel,RedemptionIntent,redemptionReviewBill } from '../../../utils/generation-governed-bill';
 import { GenerationRedemptionFormComponent } from '../../../components/admin-workspace/generation-redemption-form.component';
+import { CommitteeReviewLinkComponent } from '../../../components/admin-workspace/committee-review-link.component';
 
-@Component({selector:'solslot-generation-consents',standalone:true,imports:[CommonModule,AdminRefreshStatusComponent,GenerationAssetIntentComponent,GenerationRedemptionFormComponent],
+@Component({selector:'solslot-generation-consents',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent,GenerationRedemptionFormComponent,CommitteeReviewLinkComponent],
   providers:[AdminStatusRefresh],templateUrl:'./generation-consents.component.html',styleUrl:'./generation-consents.component.scss',
   changeDetection:ChangeDetectionStrategy.OnPush})
 export class GenerationConsentsComponent implements OnInit {
@@ -24,6 +28,10 @@ export class GenerationConsentsComponent implements OnInit {
   readonly dollars=committeeDollars;
   readonly showHistory=signal(false);
   private readonly api=inject(GenerationConsentService);
+  private readonly fragment=toSignal(inject(ActivatedRoute,{optional:true})?.fragment ?? of(null));
+  readonly linkedPackage=computed(()=>this.showGeneralActions() ? /^admin-review-(0x[0-9a-f]{64})$/.exec(this.fragment()??'')?.[1] : undefined);
+  readonly incompleteLink=computed(()=>this.showGeneralActions() && this.fragment()?.startsWith('admin-review-') && !this.linkedPackage());
+  readonly linkedReturn=computed(()=>this.linkedPackage()?'/committee#admin-review-'+this.linkedPackage():'/committee#consent-title');
   readonly session=inject(AdminSessionService);
   readonly refresh=inject(AdminStatusRefresh);
   readonly snapshot=input<GenerationChainSnapshot|null>(null);
@@ -35,6 +43,26 @@ export class GenerationConsentsComponent implements OnInit {
   readonly preparedPause=output<GenerationOperationStatus>();
   readonly sponsorReview=output<GenerationConsentReview>();
   readonly reviews=signal<GenerationConsentReview[]>([]);
+  private readonly lastRead=signal<{key:string,token:string,generation:string|null,target?:string}|null>(null);
+  readonly currentRead=computed(()=>{
+    const last=this.lastRead();
+    return !!last && last.key===this.session.pubkey() && last.token===this.session.jwt() && last.generation===deploymentGeneration() &&
+      (last.target===this.linkedPackage() || this.reviews().some(r=>r.packageId===this.linkedPackage()));
+  });
+  readonly linkedFound=computed(()=>this.currentRead() && this.reviews().some(r=>r.packageId===this.linkedPackage()));
+  private readonly cards=viewChildren<ElementRef<HTMLElement>>('reviewCard');
+  private readonly recovery=viewChild<ElementRef<HTMLElement>>('linkedRecovery');
+  private focused?:HTMLElement;
+  private readonly focusLinked=afterRenderEffect(()=>{
+    const id=this.linkedPackage();
+    const card=id && this.linkedFound() && this.cards().find(ref=>ref.nativeElement.id==='admin-review-'+id);
+    const target=(card || this.recovery())?.nativeElement;
+    if(target && target!==this.focused){
+      target.scrollIntoView({block:'start'});
+      target.focus({preventScroll:true});
+    }
+    this.focused=target;
+  });
   readonly expiredCount=computed(()=>this.reviews().filter(r=>this.expired(r)).length);
   readonly displayedReviews=computed(()=>{
     const priority=(r:GenerationConsentReview):number=>{
@@ -42,7 +70,7 @@ export class GenerationConsentsComponent implements OnInit {
       const needsMe=r.challenges.some(c=>this.assigned(r,c.slot) && !this.approved(r,c.slot));
       return needsMe?0:1;
     };
-    return this.reviews().filter(r=>this.showHistory() || !this.expired(r))
+    return this.reviews().filter(r=>r.packageId===this.linkedPackage() ? this.currentRead() : this.showHistory() || !this.expired(r))
       .sort((a,b)=>priority(a)-priority(b) || b.createdAt-a.createdAt);
   });
   readonly selected=signal<GenerationConsentReview|null>(null);
@@ -94,12 +122,14 @@ export class GenerationConsentsComponent implements OnInit {
         v.moduleHash===m.mintAuthority.moduleHash && v.version===m.mintAuthority.version);
   });
   private readonly refreshStarted=signal(false);
-  private refreshedSession:{key:string;token:string}|null=null;
+  private refreshedSession:{key:string;token:string;target?:string}|null=null;
   private readonly readyRefresh=effect(()=>{
     const key=this.available()?this.session.pubkey():null,token=key?this.session.jwt():null;
     if(!this.refreshStarted())return;
     if(!key || !token){this.refreshedSession=null;return;}
-    if(this.refreshedSession?.key===key && this.refreshedSession.token===token || this.busy() || this.refresh.refreshing())return;
+    const target=this.linkedPackage(),last=this.refreshedSession;
+    if(this.busy() || this.refresh.refreshing())return;
+    if(last?.key===key && last.token===token && (last.target===target || !target || this.reviews().some(r=>r.packageId===target)))return;
     // Access often becomes ready after this child mounts. Load saved requests
     // immediately, without waiting for the next poll or opening any wallet.
     untracked(()=>{void this.refresh.refresh();});
@@ -127,19 +157,20 @@ export class GenerationConsentsComponent implements OnInit {
     this.request.set(this.restorePending());
     this.refresh.start(async()=>{
       if(!this.available() || !this.session.pubkey() || !this.session.jwt())return;
-      const readSession={key:this.session.pubkey()!,token:this.session.jwt()!,generation:deploymentGeneration()};
+      const readSession={key:this.session.pubkey()!,token:this.session.jwt()!,generation:deploymentGeneration(),target:this.linkedPackage()};
       this.refreshedSession=readSession;
       const assertReadSession=()=>{
         if(!this.available() || readSession.key!==this.session.pubkey() || readSession.token!==this.session.jwt() ||
           readSession.generation!==deploymentGeneration())throw new Error('The review-loading session changed.');
       };
-      const incoming=(await this.api.list()).filter(r=>this.showGeneralActions() || r.request.mintReviewId===this.mintSource()?.packageId);
+      const incoming=(await this.api.list(readSession.target)).filter(r=>this.showGeneralActions() || r.request.mintReviewId===this.mintSource()?.packageId);
       assertReadSession();
       // A delayed read may not hide an already-recorded signature. Keep the
       // original immutable package and merge only its saved role receipts.
       const old=new Map(this.reviews().map(r=>[r.packageId,r]));
       const merged=incoming.map(r=>this.merge(old.get(r.packageId),r));
       this.reviews.set(merged);
+      this.lastRead.set(readSession);
       const selected=this.selected();if(selected){const found=merged.find(r=>r.packageId===selected.packageId);if(found)this.selected.set(this.merge(selected,found));}
       const pending=this.request(),saved=pending && merged.find(r=>r.requestKey===pending.requestKey);
       if(saved && !this.busy())this.remember(saved);

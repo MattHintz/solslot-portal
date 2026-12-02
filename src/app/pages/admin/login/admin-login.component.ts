@@ -21,9 +21,7 @@ import { formatError } from '../../../utils/format-error';
  * Flow:
  *   1. User connects an EVM wallet (injected or WalletConnect v2).
  *   2. User clicks "Sign in as Admin".  The page:
- *        a. Builds a ``SolslotAdminLogin`` EIP-712 envelope via
- *           {@link AdminWalletAuthService.buildLoginTypedData} (fresh
- *           nonce, 12h expiry, chainId-bound).
+ *        a. Requests the administrator's finite-lived EIP-712 login challenge from the API.
  *        b. Asks the wallet to sign it with EIP-712 (no fallback envelope).
  *        c. Recovers the 33-byte compressed secp256k1 pubkey via
  *           {@link EvmWalletService.recoverCompressedPubkey}.
@@ -136,6 +134,9 @@ import { formatError } from '../../../utils/format-error';
             </p>
           }
 
+          @if (challengeExpiresAt(); as expiry) {
+            <p class="signature-note">This login request expires at <time [attr.datetime]="expiry * 1000 | date:'yyyy-MM-ddTHH:mm:ssZZZZZ'">{{ expiry * 1000 | date:'h:mm:ss a' }}</time>.</p>
+          }
           @if (status()) {
             <div class="status" role="status">{{ status() }}</div>
           }
@@ -209,6 +210,9 @@ export class AdminLoginComponent {
 
   readonly browserWallets = signal<BrowserWallet[]>([]);
   browserAttempt?: AbortController;
+  readonly challengeExpiresAt = signal<number | null>(null);
+  private loginAttempt = 0;
+  private expiryTimer?: ReturnType<typeof setTimeout>;
   readonly busy = signal(false);
   readonly status = signal<string>('');
   readonly error = signal<string | null>(null);
@@ -220,6 +224,7 @@ export class AdminLoginComponent {
     inject(DestroyRef).onDestroy(() => {
       stopDiscovery();
       this.browserAttempt?.abort();
+      this.retireLogin();
     });
     // If the user reloads /admin/login while already authenticated, send
     // them straight to the dashboard.  Avoids the awkward "you're already
@@ -281,7 +286,18 @@ export class AdminLoginComponent {
   }
 
   async disconnect(): Promise<void> {
+    this.retireLogin();
+    this.status.set('');
+    this.error.set(null);
     await this.evm.disconnect();
+  }
+
+  private retireLogin(): void {
+    this.loginAttempt++;
+    clearTimeout(this.expiryTimer);
+    this.expiryTimer = undefined;
+    this.challengeExpiresAt.set(null);
+    this.busy.set(false);
   }
 
   shortWallet(value: string): string {
@@ -289,6 +305,8 @@ export class AdminLoginComponent {
   }
 
   async signIn(): Promise<void> {
+    if (this.busy()) return;
+    const attempt = ++this.loginAttempt;
     const address = this.walletAddress();
     if (!address) {
       this.error.set('Connect an EVM wallet first.');
@@ -299,14 +317,37 @@ export class AdminLoginComponent {
     try {
       this.status.set('Preparing a secure sign-in request...');
       const challenge = await this.backendAuth.requestChallenge(address);
+      if (attempt !== this.loginAttempt) return;
       const typedData = challenge.typed_data;
-
+      const expiresAt = challenge.expires_at * 1000;
+      const remaining = expiresAt - Date.now();
+      const expire = () => {
+        if (attempt !== this.loginAttempt) return;
+        this.retireLogin();
+        this.status.set('');
+        this.error.set('This login request expired. Dismiss the old message in your wallet, then select Continue securely for a fresh request.');
+      };
+      if (!Number.isSafeInteger(challenge.expires_at) || remaining <= 0 || remaining > 2_147_483_647) {
+        expire();
+        return;
+      }
+      this.challengeExpiresAt.set(challenge.expires_at);
+      this.expiryTimer = setTimeout(expire, remaining);
       this.status.set('Check your wallet and approve the sign-in signature.');
       const signature = await this.evm.signTypedData(typedData);
+      if (attempt !== this.loginAttempt) return;
+      if (Date.now() >= expiresAt) {
+        expire();
+        return;
+      }
+      clearTimeout(this.expiryTimer);
+      this.expiryTimer = undefined;
+      this.challengeExpiresAt.set(null);
       const pubkey = this.evm.recoverCompressedPubkey(typedData, signature);
 
       this.status.set('Confirming your administrator role...');
       const apiSession = await this.backendAuth.login(address, challenge.nonce, signature);
+      if (attempt !== this.loginAttempt) return;
       await this.session.loginWithWallet({
         address,
         pubkey,
@@ -318,14 +359,16 @@ export class AdminLoginComponent {
         jwt: apiSession.jwt,
       });
 
+      if (attempt !== this.loginAttempt) return;
       this.status.set('Signed in. Opening your requested page…');
       await this.router.navigateByUrl(this.targetUrl());
     } catch (e) {
+      if (attempt !== this.loginAttempt) return;
       this.journey.noteAssetFailure(e);
       this.error.set(formatError(e));
       this.status.set('');
     } finally {
-      this.busy.set(false);
+      if (attempt === this.loginAttempt) this.retireLogin();
     }
   }
 
@@ -340,7 +383,7 @@ export class AdminLoginComponent {
     const path = raw.split(/[?#]/, 1)[0];
     if (path === '/committee') {
       const fragment = this.activatedRoute.snapshot.fragment;
-      if (!raw.includes('#') && fragment && /^holder-review-0x[0-9a-f]{64}$/.test(fragment))
+      if (!raw.includes('#') && fragment && /^(?:holder|admin)-review-0x[0-9a-f]{64}$/.test(fragment))
         return raw + '#' + fragment;
       return raw;
     }

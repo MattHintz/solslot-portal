@@ -100,6 +100,9 @@
   @for(r of reviews(); track r.packageId){
     <article #reviewCard class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r) && !confirmedReceipt(r)"><p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Testnet11</p>
       <h3 class="decision-title">{{proposalTitle(r.generationId,r.proposal)}}</h3>
+      @if(!expired(r) && !confirmedReceipt(r)){
+        <solslot-committee-review-link [kind]="r.kind==='OPEN_PROPOSAL'?'sponsorship':'ballot'" [packageId]="r.packageId" />
+      }
       <p class="decision-purpose">{{r.kind==='OPEN_PROPOSAL'?'Open the holder vote and support this proposal.':'Cast a yes vote for this proposal.'}}
         The selected holdings total {{r.selectedWeight | number}} SGT.</p>
       @if(matchesOpeningSponsorship(r) && r.feeCapMojos==='1000000000'){

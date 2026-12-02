@@ -1,4 +1,4 @@
-import { HttpClient,HttpHeaders } from '@angular/common/http';
+import { HttpClient,HttpErrorResponse,HttpHeaders } from '@angular/common/http';
 import { Injectable,inject } from '@angular/core';
 import { firstValueFrom,timeout } from 'rxjs';
 import { computeAddress,sha256,toUtf8Bytes } from 'ethers';
@@ -67,11 +67,24 @@ export class GenerationConsentService {
   private readonly governance=inject(GenerationGovernanceService);
   private readonly base=environment.faucetApi+'/admin/generation/consents';
   private headers(){return new HttpHeaders({Authorization:`Bearer ${this.session.requireJwt()}`});}
-  async list():Promise<GenerationConsentReview[]> {
-    const value=await firstValueFrom(this.http.get<{generationId:string;network:string;reviews:GenerationConsentReview[]}>(this.base,{headers:this.headers()}).pipe(timeout(20_000)));
+  async list(linkedPackage?:string):Promise<GenerationConsentReview[]> {
+    const headers=this.headers();
+    const value=await firstValueFrom(this.http.get<{generationId:string;network:string;reviews:GenerationConsentReview[]}>(this.base,{headers}).pipe(timeout(20_000)));
     if(value.generationId!==deploymentGeneration() || value.network!=='testnet11' || !Array.isArray(value.reviews) || value.reviews.length>50)
       throw new Error('Approval history belongs to another generation.');
-    return value.reviews.map(validateGenerationConsent);
+    const reviews=value.reviews.map(validateGenerationConsent);
+    if(!linkedPackage || !/^0x[0-9a-f]{64}$/.test(linkedPackage) || reviews.some(r=>r.packageId===linkedPackage))return reviews;
+    // The recent history can roll past a review while its recipient is away.
+    try {
+      const saved=await firstValueFrom(this.http.get<GenerationConsentReview>(`${this.base}/${linkedPackage}`,{headers}).pipe(timeout(20_000)));
+      const review=validateGenerationConsent(saved);
+      if(review.packageId!==linkedPackage || review.network!==value.network || review.generationId!==value.generationId)
+        throw new Error('The response belongs to a different administrator review.');
+      return [review,...reviews];
+    } catch(error) {
+      if(error instanceof HttpErrorResponse && (error.status===403 || error.status===404))return reviews;
+      throw error;
+    }
   }
   async prepare(request:GenerationConsentRequest,reviewedCollection=false):Promise<GenerationConsentReview> {
     request=snapshotGenerationReview(request);

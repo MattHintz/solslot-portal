@@ -42,6 +42,36 @@ describe('Explicit generation approval signatures',()=>{
     expect((await pending).packageId).toBe(r.packageId);expect(wallet.signAuthorityV3ChiaAction).not.toHaveBeenCalled();
     expect(wallet.connectInjected).not.toHaveBeenCalled();
   });
+  it('opens an older shared review with the same signed-in session as the history read',async()=>{
+    const r=review(),base=environment.faucetApi+'/admin/generation/consents';
+    const pending=service.list(r.packageId);
+    const history=http.expectOne(base);
+    history.flush({generationId:r.generationId,network:r.network,reviews:[]});
+    await Promise.resolve();
+    const exact=http.expectOne(base+'/'+r.packageId);
+    expect(exact.request.method).toBe('GET');
+    expect(exact.request.headers.get('Authorization')).toBe(history.request.headers.get('Authorization'));
+    exact.flush(r);
+    expect((await pending).map(row=>row.packageId)).toEqual([r.packageId]);
+    expect(wallet.connectInjected).not.toHaveBeenCalled();
+    expect(wallet.signAuthorityV3ChiaAction).not.toHaveBeenCalled();
+  });
+  it('rejects a different valid review returned for a shared proposal',async()=>{
+    const r=review(),other='0x'+'24'.repeat(32),base=environment.faucetApi+'/admin/generation/consents';
+    const pending=service.list(other);
+    http.expectOne(base).flush({generationId:r.generationId,network:r.network,reviews:[]});
+    await Promise.resolve();
+    http.expectOne(base+'/'+other).flush(r);
+    await expectAsync(pending).toBeRejectedWithError(/different administrator review/);
+  });
+  it('keeps accessible history when the linked review is private to another account',async()=>{
+    const r=review(),other='0x'+'24'.repeat(32),base=environment.faucetApi+'/admin/generation/consents';
+    const pending=service.list(other);
+    http.expectOne(base).flush({generationId:r.generationId,network:r.network,reviews:[r]});
+    await Promise.resolve();
+    http.expectOne(base+'/'+other).flush({}, {status:403,statusText:'Forbidden'});
+    expect((await pending).map(row=>row.packageId)).toEqual([r.packageId]);
+  });
   it('saves the exact reviewed collection through its restricted route without prompting a wallet',async()=>{
     const r=structuredClone(statutesVector.review) as unknown as GenerationConsentReview;
     runtime.generationId=r.generationId;runtime.adminAuthorityV3LauncherId=r.authorityLauncherId;
