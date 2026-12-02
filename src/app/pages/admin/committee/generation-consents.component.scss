@@ -27,3 +27,7 @@
   .assigned-action button { margin: .8rem 0 0; }
   .wallet-match dl { grid-template-columns: 1fr; }
 }
+
+.review, .linked-status { scroll-margin-block-start: 6rem; }
+.review:focus-visible, .linked-status:focus-visible { outline: 2px solid var(--admin-accent, #8ec5ad); outline-offset: 4px; }
+.linked-status a { display: inline-flex; align-items: center; min-height: 44px; margin-inline-end: 1rem; }

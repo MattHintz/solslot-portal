@@ -14,9 +14,10 @@ import { AdminRefreshStatusComponent } from '../../../components/admin-workspace
 import { canonicalConsent } from '../../../utils/generation-consent-review';
 import { deploymentGeneration } from '../../../utils/deployment-generation';
 import { GenerationAssetIntentComponent } from '../../../components/admin-workspace/generation-asset-intent.component';
+import { CommitteeReviewLinkComponent } from '../../../components/admin-workspace/committee-review-link.component';
 import { governedBillLabel } from '../../../utils/generation-governed-bill';
 
-@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent],providers:[AdminStatusRefresh],
+@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent,CommitteeReviewLinkComponent],providers:[AdminStatusRefresh],
   templateUrl:'./generation-ballots.component.html',styleUrl:'./generation-ballots.component.scss',changeDetection:ChangeDetectionStrategy.OnPush})
 export class GenerationBallotsComponent implements OnInit {
   readonly proposalLabel=governedBillLabel;

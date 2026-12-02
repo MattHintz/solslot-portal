@@ -1,6 +1,6 @@
 import { TestBed,fakeAsync,flushMicrotasks,tick } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { provideRouter } from '@angular/router';
+import { Router,provideRouter } from '@angular/router';
 import { GenerationConsentsComponent } from './generation-consents.component';
 import { GenerationConsentService,GenerationConsentReview,GenerationConsentSigningError } from '../../../services/generation-consent.service';
 import { AdminSessionService } from '../../../services/admin-session.service';
@@ -26,6 +26,46 @@ describe('Saved administrator consent UX',()=>{
       {provide:GenerationConsentService,useValue:api},{provide:AdminSessionService,useValue:session}]});
     spyOn(Date,'now').and.returnValue((r.createdAt+10)*1000);
   });
+  it('focuses the exact delayed review and keeps keyboard focus through subsequent polls',fakeAsync(()=>{
+    const r=review();
+    void TestBed.inject(Router).navigateByUrl('/#admin-review-'+r.packageId);flushMicrotasks();
+    let finish!:(rows:GenerationConsentReview[])=>void;
+    api.list.and.returnValue(new Promise(resolve=>finish=resolve));
+    const f=create();
+    const notice=f.nativeElement.querySelector('.linked-status');
+    expect(notice.textContent).toContain('Loading your saved proposal');
+    expect(document.activeElement).toBe(notice);
+    finish([r]);flushMicrotasks();f.detectChanges();
+    const card=f.nativeElement.querySelector('article.review') as HTMLElement;
+    expect(document.activeElement).toBe(card);expect(card.getAttribute('tabindex')).toBe('-1');
+    const action=card.querySelector('button.primary') as HTMLButtonElement;
+    action.focus();api.list.and.resolveTo([r]);
+    void f.componentInstance.refresh.refresh();flushMicrotasks();f.detectChanges();
+    expect(document.activeElement).toBe(action);expect(api.sign).not.toHaveBeenCalled();f.destroy();
+  }));
+  it('opens an expired linked review and shows its recorded state without a signature action',fakeAsync(()=>{
+    const r=review();spyOn(Date,'now').and.returnValue((r.expiresAt+5)*1000);
+    void TestBed.inject(Router).navigateByUrl('/#admin-review-'+r.packageId);flushMicrotasks();
+    const f=create();flushMicrotasks();f.detectChanges();
+    const card=f.nativeElement.querySelector('.review.expired');
+    expect(card).toBeTruthy();expect(document.activeElement).toBe(card);
+    expect(card.textContent).toContain('Window closed');expect(card.querySelector('button.primary')).toBeNull();
+    expect(f.componentInstance.showHistory()).toBeFalse();f.destroy();
+  }));
+  it('offers a same-tab return after login, and recovery for missing and incomplete links',fakeAsync(()=>{
+    const router=TestBed.inject(Router),id=review().packageId;
+    void router.navigateByUrl('/#admin-review-'+id);flushMicrotasks();session.jwt=()=>null;
+    const first=create();flushMicrotasks();first.detectChanges();
+    const link=first.nativeElement.querySelector('aside a') as HTMLAnchorElement;
+    expect(new URL(link.href).searchParams.get('returnTo')).toBe('/committee#admin-review-'+id);
+    expect(link.target).not.toBe('_blank');first.destroy();
+    session.jwt=()=> 'fresh-jwt';api.list.and.resolveTo([]);
+    const f=create();flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.querySelector('.linked-status').textContent).toContain('was not found for your account');
+    void router.navigateByUrl('/#admin-review-123');flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.querySelector('.linked-status').textContent).toContain('link is incomplete');
+    expect(api.sign).not.toHaveBeenCalled();f.destroy();
+  }));
   it('makes the assigned wallet action prominent and polls without asking for a signature',fakeAsync(()=>{
     const f=create();flushMicrotasks();f.detectChanges();
     const buttons=[...f.nativeElement.querySelectorAll('button')] as HTMLButtonElement[];
