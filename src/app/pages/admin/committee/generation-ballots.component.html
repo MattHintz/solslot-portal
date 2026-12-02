@@ -52,7 +52,21 @@
     </aside>
   }
   @if(catalog(); as c){
-    <div class="select-holdings"><h3>Choose holdings</h3>
+    <div class="select-holdings">
+      @if(jointOpening(); as group){
+        <h3>Open the vote together</h3>
+        <p>Each holder can sign for their own 10,000 test SGT before voting opens. Both signatures count when Chia confirms the opening. The vote then stays open for one hour.</p>
+        <ul>@for(h of jointHoldings(); track h.coinId){<li>{{h.name}} · {{h.amount | number}} SGT</li>}</ul>
+        <p>Sols Lot pays the opening fee, up to 0.001 TXCH. Funding ends {{chicagoDate(group.expiresAt)}}.</p>
+        @if(fundedReview(); as funded){
+          <a class="primary action-link" [attr.href]="reviewHref(funded)" (click)="openReview($event,funded.packageId)">Open the two-holder review</a>
+        }@else if(session.authoritySlot()===0){
+          <button class="primary" type="button" [disabled]="!canOpen()" (click)="create('OPEN_PROPOSAL')">Prepare review for both holders</button>
+        }@else{
+          <p role="status">The owner administrator prepares the shared review. Your signature button will appear here once it is saved.</p>
+        }
+      }@else{
+      <h3>Choose holdings</h3>
       <p>{{c.eligibleSupply | number}} eligible holder SGT · {{quorum() | number}} quorum at 50%. Reserve and undelivered escrow are excluded.</p>
       <p>When the transaction confirms, each selected holding locks in full to this proposal. Unselected holdings stay untouched. Locked SGT becomes available again after voting closes and the unlock transaction confirms.</p>
       @if(consent() && !snapshot()?.proposal){<p>At least 10,000 SGT is needed to open a proposal. Multiple holders can sponsor together.</p>}
@@ -70,7 +84,7 @@
         <p class="notice">This sponsorship alone will not reach quorum. You can select co-sponsors now so their approvals finish before the one-hour vote starts, or another holder must vote after opening.</p>
       }
       @if(!snapshot()?.proposal){@if(consent(); as p){<p>Selected proposal · {{proposalTitle(p.generationId,p.proposal!)}}</p>
-        @if(selectedSponsorship(); as offer){
+        @if(singleOpening(); as offer){
           <p>The organization will pay the network fee for one opening, up to 0.001 TXCH (1,000,000,000 mojos), until {{offer.expiresAt*1000 | date:'MMM d, h:mm a'}} in your local time. Select only the 10,000 SGT holding in this vault.</p>
           <code>{{offer.vaultLauncherId}}</code>
         }
@@ -95,6 +109,7 @@
           <button class="primary" type="button" [disabled]="!canVote()" (click)="create('CAST_VOTE')">{{selectedVoteSponsorship()?'Review organization-funded yes vote':'Review yes vote'}} · {{selectedWeight() | number}} SGT</button>
         }
       }
+      }
     </div>
   }
   @for(r of reviews(); track r.packageId){
@@ -105,6 +120,9 @@
       }
       <p class="decision-purpose">{{r.kind==='OPEN_PROPOSAL'?'Open the holder vote and support this proposal.':'Cast a yes vote for this proposal.'}}
         The selected holdings total {{r.selectedWeight | number}} SGT.</p>
+      @if(isJointOpening(r) && !expired(r) && !confirmedReceipt(r)){
+        <p>Both holders can sign before the clock starts. Once the opening confirms, each signature counts as a yes vote. Each holder signs once for this step.</p>
+      }
       @if(matchesOpeningSponsorship(r) && r.feeCapMojos==='1000000000'){
         <p>Organization-funded opening · maximum network fee 0.001 TXCH (1,000,000,000 mojos). Funding expires {{openingSponsorship()!.expiresAt*1000 | date:'MMM d, h:mm a'}} in your local time.</p>
       }@else if(r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='1000000000' && !operatorFeeAvailable()){
@@ -142,7 +160,7 @@
           <strong>{{row.context.holding.current.coin.amount | number}} SGT · {{assigned(row)?'Your holding':'Selected holding'}}</strong>
           <small>{{signed(r,row)?'Signature recorded':confirmedReceipt(r)?'Confirmed on Chia':expired(r)?'Window closed':assigned(row)?'Your signature is needed':'Waiting for this holder wallet'}}</small></div>
         @if(signed(r,row)){<span class="approved">✓ Signed</span>}
-        @else if(assigned(row) && !expired(r) && !confirmedReceipt(r)){<button class="primary" type="button" [disabled]="!!busy() || !available() || !isCurrent() || !voteRequestFunded(r.request)" (click)="sign(r,row)">{{r.kind==='OPEN_PROPOSAL'?'Sponsor with':'Vote yes with'}} {{row.context.holding.current.coin.amount | number}} SGT</button>}
+        @else if(assigned(row) && !expired(r) && !confirmedReceipt(r)){<button class="primary" type="button" [disabled]="!!busy() || !available() || !isCurrent() || !voteRequestFunded(r.request)" (click)="sign(r,row)">{{isJointOpening(r)?'Sign yes with my':r.kind==='OPEN_PROPOSAL'?'Sponsor with':'Vote yes with'}} {{row.context.holding.current.coin.amount | number}} SGT</button>}
         </div>
         <details class="wallet-match"><summary>{{assigned(row) && row.request.typedData ? 'Wallet message · '+row.request.typedData.domain.name : 'Holding details'}}</summary>
           @if(assigned(row) && row.request.typedData; as message){<p>Look for “{{message.domain.name}}” in your {{walletLabel(row)}}. Match these fields to this holding.</p>
@@ -177,6 +195,8 @@
           <p>This saved vote has a zero fee cap. Your signature remains visible. Choose the designated holding above to review the organization-funded vote.</p>
         }@else if(r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && !operatorFeeAvailable()){
           <p>This signed review has a zero fee cap. Opening funding is unavailable. Your signature remains recorded here. Check opening funding before preparing a new review.</p>
+        }@else if(r.kind==='OPEN_PROPOSAL' && catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && session.authoritySlot()!==0){
+          <p role="status">Both holder signatures are saved. The owner administrator can now submit the opening.</p>
         }@else{
           <p role="status">All selected holder signatures are saved. Review the exact transaction next.</p>
           <button class="primary" type="button" [disabled]="!!busy()" (click)="assemble(r)">Review signed transaction for submission</button>

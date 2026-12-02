@@ -45,6 +45,60 @@ describe('Holder voting lifecycle UX',()=>{
     return {...c,openingSponsorship:{...r.request.selected[0],consentPackageId:r.request.consentPackageId!,
       proposalId:r.proposalId,maximumFeeMojos:'1000000000' as const,expiresAt:c.checkedAt+30}};
   };
+  const jointCatalog=()=>{
+    const {openingSponsorship:single,...c}=sponsoredCatalog();
+    const {coinId,vaultLauncherId,...terms}=single;
+    const selected=c.holdings.map(h=>({coinId:h.coinId,vaultLauncherId:h.vaultLauncherId}))
+      .sort((first,second)=>first.coinId.localeCompare(second.coinId));
+    return {...c,openingSponsorshipGroup:{...terms,selected}};
+  };
+  it('accepts exactly two distinct, ordered whole holdings for the company-funded opening',()=>{
+    const c=jointCatalog(),group=c.openingSponsorshipGroup,[a,b]=group.selected;
+    expect(validateHolderCatalog(c).openingSponsorshipGroup).toEqual(group);
+    for(const selected of [[a],[b,a],[a,a],[a,{...b,vaultLauncherId:a.vaultLauncherId}],
+        [a,{...b,coinId:'0x'+'ff'.repeat(32)}],[a,{...b,amount:1}]]){
+      expect(()=>validateHolderCatalog({...c,openingSponsorshipGroup:{...group,selected}})).toThrow();
+    }
+    expect(()=>validateHolderCatalog({...c,openingSponsorship:sponsoredCatalog().openingSponsorship})).toThrow();
+    c.holdings[0].amount--;expect(()=>validateHolderCatalog(c)).toThrow();
+  });
+  it('lets the owner save the exact two-holder review in one click without opening a wallet or submitting',fakeAsync(()=>{
+    const c=jointCatalog(),g=c.openingSponsorshipGroup,r=review();
+    session.authoritySlot=signal(0);api.list.and.resolveTo([]);api.holdings.and.resolveTo(c);
+    api.prepare.and.returnValue(new Promise(()=>{}));
+    const f=create();flushMicrotasks();const b=f.componentInstance;
+    f.componentRef.setInput('maximumFee','0');
+    f.componentRef.setInput('consent',{packageId:g.consentPackageId,proposalId:g.proposalId,proposal:r.proposal,
+      stage:'READY',holdingsRoot:c.snapshotRoot,expiresAt:r.expiresAt,feeCapMojos:g.maximumFeeMojos});
+    f.detectChanges();
+    expect(b.canOpen()).toBeTrue();
+    expect(f.nativeElement.querySelectorAll('input[type=checkbox]').length).toBe(0);
+    const button=Array.from(f.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find(control=>control.textContent.includes('Prepare review for both holders'))!;
+    session.authoritySlot.set(1);expect(b.canOpen()).toBeFalse();
+    session.authoritySlot.set(0);button.click();flushMicrotasks();
+    expect(api.prepare.calls.mostRecent().args[0].selected).toEqual(g.selected);
+    expect(api.prepare.calls.mostRecent().args[0].feeCapMojos).toBe(1_000_000_000);
+    expect(api.sign).not.toHaveBeenCalled();expect(api.assemble).not.toHaveBeenCalled();f.destroy();
+  }));
+  for(const holder of [0,1]){
+    it('offers holder '+holder+' only their own signature and never opens the vote on signing',fakeAsync(()=>{
+      const r=review(),c=jointCatalog(),g=c.openingSponsorshipGroup;
+      r.feeCapMojos=g.maximumFeeMojos;r.request.feeCapMojos=Number(g.maximumFeeMojos);
+      session.pubkey=signal(r.holders[holder].context.owner.publicKey);session.authoritySlot=signal(holder);
+      api.holdings.and.resolveTo(c);api.list.and.resolveTo([r]);api.sign.and.returnValue(new Promise(()=>{}));
+      const f=create();flushMicrotasks();f.detectChanges();const b=f.componentInstance;
+      expect(b.matchesOpeningSponsorship(r)).toBeTrue();
+      expect(b.voteRequestFunded({...r.request,selected:r.request.selected.slice(0,1)})).toBeFalse();
+      expect(b.voteRequestFunded({...r.request,expectedInputs:{...r.request.expectedInputs,registry:'0x'+'aa'.repeat(32)}})).toBeFalse();
+      void b.sign(r,r.holders[1-holder]);flushMicrotasks();expect(api.sign).not.toHaveBeenCalled();
+      const signButtons=(Array.from(f.nativeElement.querySelectorAll('article.review button') as NodeListOf<HTMLButtonElement>))
+        .filter(button=>button.textContent.includes('Sign yes with my 10,000 SGT'));
+      expect(signButtons.length).toBe(1);signButtons[0].click();flushMicrotasks();
+      expect(api.sign.calls.mostRecent().args[1]).toBe(r.holders[holder].request.sgtCoinId);
+      expect(api.assemble).not.toHaveBeenCalled();f.destroy();
+    }));
+  }
   it('funds the single eligible yes vote while preserving the voting deadline and holder signature step',fakeAsync(()=>{
     const r=review(),c=catalog(),closes=c.checkedAt+3600;
     c.proposalId=r.proposalId;c.votingClosesAt=closes;

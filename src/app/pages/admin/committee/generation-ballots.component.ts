@@ -4,7 +4,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { HttpErrorResponse } from '@angular/common/http';
 import { committeeDate,committeeProposalTitle } from '../../../utils/committee-decision-labels';
 import { afterRenderEffect,ChangeDetectionStrategy,Component,computed,effect,ElementRef,inject,input,OnInit,output,signal,untracked,viewChild,viewChildren } from '@angular/core';
-import { GenerationBallotService,GenerationBallotReview,HolderBallotRequest,HolderCatalog,HolderRow,GenerationBallotSigningError } from '../../../services/generation-ballot.service';
+import { GenerationBallotService,GenerationBallotReview,HolderBallotRequest,HolderCatalog,HolderRow,HolderSelection,GenerationBallotSigningError } from '../../../services/generation-ballot.service';
 import { GenerationConsentReview } from '../../../services/generation-consent.service';
 import { GenerationChainSnapshot,GenerationOperationStatus } from '../../../services/generation-governance.service';
 import { AdminSessionService } from '../../../services/admin-session.service';
@@ -78,13 +78,26 @@ export class GenerationBallotsComponent implements OnInit {
   readonly selectedWeight=computed(()=>this.catalog()?.holdings.filter(h=>this.coinIds().includes(h.coinId)).reduce((s,h)=>s+h.amount,0)??0);
   private readonly catalogSession=signal<{key:string;token:string}|null>(null);
   readonly openingSponsorship=computed(()=>{
-    const session=this.catalogSession(),offer=this.catalog()?.openingSponsorship;
+    const session=this.catalogSession(),catalog=this.catalog();
+    const offer=catalog?.openingSponsorshipGroup ?? catalog?.openingSponsorship;
     return offer && session?.key===this.session.pubkey() && session?.token===this.session.jwt() &&
       !this.snapshot()?.proposal && this.refresh.now()<offer.expiresAt*1000 ? offer : null;
   });
   readonly selectedSponsorship=computed(()=>{
     const offer=this.openingSponsorship(),consent=this.consent();
     return offer && consent?.packageId===offer.consentPackageId && consent.proposalId===offer.proposalId ? offer : null;
+  });
+  readonly jointOpening=computed(()=>{
+    const offer=this.selectedSponsorship();
+    return offer && 'selected' in offer ? offer : null;
+  });
+  readonly singleOpening=computed(()=>{
+    const offer=this.selectedSponsorship();
+    return offer && 'coinId' in offer ? offer : null;
+  });
+  readonly jointHoldings=computed(()=>{
+    const rows=this.jointOpening()?.selected;
+    return this.catalog()?.holdings.filter(h=>rows?.some(row=>row.coinId===h.coinId)) ?? [];
   });
   readonly voteSponsorship=computed(()=>{
     const session=this.catalogSession(),c=this.catalog(),grant=c?.voteSponsorship,p=this.snapshot()?.proposal;
@@ -121,11 +134,16 @@ export class GenerationBallotsComponent implements OnInit {
   readonly canPrepare=computed(()=>this.canSelect() && !this.pending() && !!this.coinIds().length &&
     this.coinIds().length<=this.selectionLimit && new Set(this.coinIds()).size===this.coinIds().length &&
     this.coinIds().every(id=>this.catalog()!.holdings.some(h=>h.coinId===id)));
-  readonly canOpen=computed(()=>this.canPrepare() && this.openingFeeAvailable() && this.selectedWeight()>=10000 && !this.snapshot()?.proposal &&
-    this.consent()?.stage==='READY' && this.consent()!.expiresAt*1000>this.refresh.now() &&
-    this.consent()?.holdingsRoot===this.catalog()?.snapshotRoot && (!this.selectedSponsorship() ||
-      (!this.fundedReview() && this.coinIds().length===1 && this.coinIds()[0]===this.selectedSponsorship()!.coinId &&
-      this.consent()!.feeCapMojos===this.selectedSponsorship()!.maximumFeeMojos)));
+  readonly canOpen=computed(()=>{
+    const consent=this.consent(),grant=this.selectedSponsorship();
+    if(!this.canSelect() || this.pending() || !this.openingFeeAvailable() || this.snapshot()?.proposal ||
+       consent?.stage!=='READY' || consent.expiresAt*1000<=this.refresh.now() ||
+       consent.holdingsRoot!==this.catalog()?.snapshotRoot)return false;
+    if(grant && (this.fundedReview() || consent.feeCapMojos!==grant.maximumFeeMojos))return false;
+    if(grant && 'selected' in grant)return this.session.authoritySlot()===0;
+    return this.canPrepare() && this.selectedWeight()>=10000 &&
+      (!grant || (this.coinIds().length===1 && this.coinIds()[0]===grant.coinId));
+  });
   readonly canVote=computed(()=>this.canPrepare() && !!this.snapshot()?.proposal?.openedAt &&
     this.catalog()?.proposalId===this.snapshot()?.proposal?.proposalId && !!this.catalog()?.votingClosesAt &&
     this.catalog()!.votingClosesAt!*1000>this.refresh.now() &&
@@ -240,10 +258,19 @@ export class GenerationBallotsComponent implements OnInit {
   }
   signed(r:GenerationBallotReview,row:HolderRow):boolean {return r.signatures.some(s=>s.coinId===row.request.sgtCoinId);}
   matchesOpeningSponsorship(r:GenerationBallotReview):boolean {
-    const offer=this.openingSponsorship(),[holding]=r.request.selected;
-    return !!offer && r.kind==='OPEN_PROPOSAL' && r.proposalId===offer.proposalId &&
-      r.request.consentPackageId===offer.consentPackageId && r.request.selected.length===1 &&
-      holding.coinId===offer.coinId && holding.vaultLauncherId===offer.vaultLauncherId && r.selectedWeight===10_000;
+    const offer=this.openingSponsorship();
+    if(!offer || r.kind!=='OPEN_PROPOSAL' || r.proposalId!==offer.proposalId ||
+       r.request.consentPackageId!==offer.consentPackageId)return false;
+    const expected='selected' in offer ? offer.selected : [offer];
+    return r.selectedWeight===10_000*expected.length && this.sameHoldings(r.request.selected,expected);
+  }
+  private sameHoldings(rows:HolderSelection[],expected:HolderSelection[]):boolean {
+    return rows.length===expected.length && expected.every(h=>
+      rows.some(row=>row.coinId===h.coinId && row.vaultLauncherId===h.vaultLauncherId));
+  }
+  isJointOpening(r:GenerationBallotReview):boolean {
+    return r.kind==='OPEN_PROPOSAL' && r.holders.length===2 && r.selectedWeight===20_000 &&
+      r.holders.every(row=>row.context.holding.current.coin.amount===10_000) && r.feeCapMojos==='1000000000';
   }
   assigned(row:HolderRow):boolean {return this.session.pubkey()===row.context.owner.publicKey;}
   walletLabel(row:HolderRow):string {return row.context.owner.authType===3?'browser wallet':this.chia.connectionKind()==='goby'?'Goby':'Sage';}
@@ -296,12 +323,15 @@ export class GenerationBallotsComponent implements OnInit {
     const req:HolderBallotRequest={generationId:c.generationId,requestKey:crypto.randomUUID(),kind,
       proposalId:kind==='OPEN_PROPOSAL'?consent!.proposalId!:c.proposalId!,consentPackageId:kind==='OPEN_PROPOSAL'?consent!.packageId:null,
       expectedInputs:structuredClone(c.expectedInputs),feeCapMojos:kind==='OPEN_PROPOSAL'?Math.min(Number(maximumFee),Number(consent!.feeCapMojos)):Number(maximumFee),
-      selected:this.coinIds().map(id=>{const h=c.holdings.find(v=>v.coinId===id)!;return {coinId:id,vaultLauncherId:h.vaultLauncherId};})};
+      selected:grant && 'selected' in grant ? structuredClone(grant.selected) :
+        this.coinIds().map(id=>{const h=c.holdings.find(v=>v.coinId===id)!;return {coinId:id,vaultLauncherId:h.vaultLauncherId};})};
     this.selected.set(null);this.savePending(req);await this.retry();
   }
   async retry():Promise<void> {
     const req=this.pending();if(!req || this.busy() || this.pendingNeedsFunding())return;
-    if(req.kind==='CAST_VOTE' && !this.voteRequestFunded(req))return;
+    if(!this.voteRequestFunded(req))return;
+    if(req.kind==='OPEN_PROPOSAL' && this.catalog()?.openingSponsorshipGroup?.proposalId===req.proposalId &&
+       this.session.authoritySlot()!==0)return;
     this.busy.set('PREPARING');this.error.set(null);
     try{
       const saved=await this.api.prepare(structuredClone(req),req.kind==='OPEN_PROPOSAL'?this.consent()??undefined:undefined);
@@ -311,6 +341,12 @@ export class GenerationBallotsComponent implements OnInit {
     finally{this.busy.set(null);await this.refresh.refresh();}
   }
   voteRequestFunded(req:HolderBallotRequest):boolean {
+    const group=this.catalog()?.openingSponsorshipGroup;
+    if(req.kind==='OPEN_PROPOSAL' && group && req.proposalId===group.proposalId){
+      return this.openingSponsorship()===group && req.consentPackageId===group.consentPackageId &&
+        req.feeCapMojos===Number(group.maximumFeeMojos) && this.sameHoldings(req.selected,group.selected) &&
+        canonicalConsent(req.expectedInputs)===canonicalConsent(this.catalog()!.expectedInputs);
+    }
     if(req.kind!=='CAST_VOTE')return true;
     const grant=this.voteSponsorship();
     if(grant && req.feeCapMojos===Number(grant.maximumFeeMojos) && req.proposalId===grant.proposalId &&
@@ -343,6 +379,7 @@ export class GenerationBallotsComponent implements OnInit {
   }
   async assemble(r:GenerationBallotReview):Promise<void> {
     if(this.busy() || this.expired(r) || r.stage!=='READY' ||
+      (this.catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && r.kind==='OPEN_PROPOSAL' && this.session.authoritySlot()!==0) ||
       !this.voteRequestFunded(r.request) ||
       (r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && (!this.operatorFeeAvailable() || this.matchesOpeningSponsorship(r))))return;
     const saved=this.savedOperation(r);
