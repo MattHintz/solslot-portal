@@ -80,6 +80,10 @@
     "ethers": "$ethers",
     "qs": "6.16.0",
     "axios": "1.20.0",
-    "zod": "4.6.6"
+    "zod": "4.6.6",
+    "ws": "8.23.0",
+    "@walletconnect/jsonrpc-ws-connection": {
+      "ws": "7.5.14"
+    }
   }
 }
