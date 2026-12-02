@@ -28,6 +28,18 @@ export function validateHolderCatalog(source:HolderCatalog):HolderCatalog {
       c.proposalId===null && s.maximumFeeMojos==='1000000000' && uint(s.expiresAt) && s.expiresAt>0 &&
       c.holdings.some(h=>h.coinId===s.coinId && h.vaultLauncherId===s.vaultLauncherId && h.amount===10_000));
   }
+  if(c.openingSponsorshipGroup!==undefined){
+    const group=c.openingSponsorshipGroup;
+    check(group && Object.keys(group).length===5 && c.openingSponsorship===undefined && c.proposalId===null &&
+      [group.consentPackageId,group.proposalId].every(hash) && group.maximumFeeMojos==='1000000000' &&
+      uint(group.expiresAt) && group.expiresAt>0 && Array.isArray(group.selected) && group.selected.length===2);
+    for(const row of group.selected){
+      check(row && Object.keys(row).length===2 && hash(row.coinId) && hash(row.vaultLauncherId) &&
+        c.holdings.some(h=>h.coinId===row.coinId && h.vaultLauncherId===row.vaultLauncherId && h.amount===10_000));
+    }
+    const [first,second]=group.selected;
+    check(first.coinId<second.coinId && first.vaultLauncherId!==second.vaultLauncherId);
+  }
   if(c.voteSponsorship!==undefined){
     const s=c.voteSponsorship;
     check(s && Object.keys(s).length===5 && [s.proposalId,s.coinId,s.vaultLauncherId].every(hash) &&

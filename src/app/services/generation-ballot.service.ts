@@ -17,6 +17,9 @@ export interface VoteSponsorship extends HolderSelection {
   proposalId:string;maximumFeeMojos:'1000000000';expiresAt:number;
 }
 export interface OpeningSponsorship extends VoteSponsorship {consentPackageId:string;}
+export interface OpeningSponsorshipGroup extends Omit<OpeningSponsorship, keyof HolderSelection> {
+  selected: HolderSelection[];
+}
 export interface HolderBallotRequest extends Omit<MaintenanceRequest,'kind'> {
   kind:'OPEN_PROPOSAL'|'CAST_VOTE';proposalId:string;consentPackageId:string|null;selected:HolderSelection[];
 }
@@ -33,6 +36,7 @@ export interface HolderCatalog {
   expectedInputs:MaintenanceRequest['expectedInputs'];proposalId:string|null;snapshotRoot:string;eligibleSupply:number;votingClosesAt:number|null;
   holdings:Array<HolderSelection & {name:string;ownerPuzzleHash:string;amount:number}>;truncated:boolean;
   openingSponsorship?:OpeningSponsorship;
+  openingSponsorshipGroup?:OpeningSponsorshipGroup;
   voteSponsorship?:VoteSponsorship;
 }
 
