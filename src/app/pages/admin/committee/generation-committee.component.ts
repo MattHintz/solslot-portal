@@ -1,3 +1,4 @@
+import {canUseZeroFee,jointZeroFeeRound} from '../../../utils/joint-zero-fee-review';
 import { CommonModule } from '@angular/common';
 import { afterNextRender, ChangeDetectionStrategy, Component, ElementRef, Injector, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -39,6 +40,7 @@ export class GenerationCommitteeComponent implements OnInit {
       s.chainEvidence['governance']?.coinId===grant.governanceCoinId && this.refresh.now()<grant.expiresAt*1000 ? grant : null;
   });
   readonly pendingAction=signal<'PREPARING'|'SUBMITTING'|null>(null);
+  private scopedRequestKey: string|null=null;
   readonly reviewRequest=signal<MaintenanceRequest|null>(null);
   readonly preparedAction=signal<GenerationOperationStatus|null>(null);
   readonly actionError=signal<string|null>(null);
@@ -164,8 +166,36 @@ export class GenerationCommitteeComponent implements OnInit {
     return selected.length===g.stakeCoinIds.length && g.stakeCoinIds.every((id,i)=>selected[i]===id &&
       s.closedStakes.some(c=>c.coinId===id && c.proposalId===g.proposalId))?g:null;
   }
+  zeroFeePreparation(kind:MaintenanceKind,intent?:GovernedAction) {
+    const permission=this.currentFunding()?.zeroFeePreparation, s=this.snapshot();
+    if (!permission || this.session.authoritySlot()!==0 || !s || kind!==permission.kind ||
+        !canUseZeroFee(kind,permission.expiresAt,Math.max(Date.now(),this.refresh.now())) ||
+        permission.governanceCoinId!==s.chainEvidence['governance']?.coinId) return null;
+    if (kind==='APPLY_STATUTES') {
+      return intent?.kind==='STATUTES' && !!intent.statutes && intent.proposalId===permission.proposalId &&
+        intent.billHash===jointZeroFeeRound.billHash && statuteReviewBill(intent.statutes).hash===intent.billHash &&
+        s.approvedActions.some(a=>a.proposalId===intent.proposalId && a.billHash===intent.billHash)?permission:null;
+    }
+    if (kind==='UNLOCK_STAKES') {
+      const selected=this.selectedStakes();
+      const stakes=s.closedStakes.filter(stake=>stake.proposalId===permission.proposalId);
+      return !s.closedStakesTruncated && stakes.length===2 && selected.length===2 &&
+        stakes.every(stake=>stake.amount===10000 && selected.includes(stake.coinId))?permission:null;
+    }
+    if(s.proposal?.proposalId!==permission.proposalId)return null;
+    return (kind==='ANCHOR_VOTE' && !s.proposal.openedAt || kind==='FINALIZE_VOTE' && !!s.proposal.openedAt && this.votingClosed())?permission:null;
+  }
+  zeroFeeSubmission(op:GenerationOperationStatus) {
+    const row=this.currentFunding()?.operations.find(item=>item.operationId===op.operationId);
+    const permission=row?.zeroFeeSubmission;
+    if (!permission || !row || this.session.authoritySlot()!==0 ||
+        row.stage!=='PREPARED' || op.stage!=='PREPARED' || row.transactionId || op.transactionId ||
+        row.intentHash!==op.intentHash || row.kind!==op.kind || row.generationId!==op.generationId ||
+        row.feeCapMojos!==op.feeCapMojos || !canUseZeroFee(op.kind,permission.expiresAt,Math.max(Date.now(),this.refresh.now()))) return null;
+    return permission;
+  }
   actionFeeAvailable(kind:MaintenanceKind,intent?:GovernedAction):boolean {
-    return !!this.operations()?.executionEnabled || Number(this.operations()?.maximumFeeMojos)>0 ||
+    return !!this.zeroFeePreparation(kind,intent) || !!this.operations()?.executionEnabled || Number(this.operations()?.maximumFeeMojos)>0 ||
       !!(kind==='ANCHOR_VOTE'?this.anchorSponsorship():this.maintenanceGrant(kind,intent));
   }
   async reviewAction(kind:MaintenanceKind,intent?:GovernedAction):Promise<void> {
@@ -173,8 +203,9 @@ export class GenerationCommitteeComponent implements OnInit {
     const s=this.snapshot()!;
     if(sponsoredKinds.includes(kind) && !this.actionFeeAvailable(kind,intent))return;
     const grant=kind==='ANCHOR_VOTE'?this.anchorSponsorship():this.maintenanceGrant(kind,intent);
-    const maximumFee=grant?.maximumFeeMojos??this.operations()!.maximumFeeMojos;
-    const request:MaintenanceRequest={generationId:s.generationId,requestKey:crypto.randomUUID(),kind,
+    const zeroFee=this.zeroFeePreparation(kind,intent);
+    const maximumFee=zeroFee?.feeMojos??grant?.maximumFeeMojos??this.operations()!.maximumFeeMojos;
+    const request:MaintenanceRequest={generationId:s.generationId,requestKey:zeroFee?.requestKey??crypto.randomUUID(),kind,
       feeCapMojos:Number(maximumFee),expectedInputs:{registry:s.chainEvidence['registry'].coinId,
         governance:s.chainEvidence['governance'].coinId,holdings:s.chainEvidence['holdings'].coinId}};
     if(kind==='RATIFY_UPGRADE' || kind==='ACTIVATE_UPGRADE')request.upgrade=intent?.upgrade;
@@ -208,13 +239,25 @@ export class GenerationCommitteeComponent implements OnInit {
     if(kind==='UNLOCK_STAKES'){
       const ids=this.selectedStakes();
       if(!ids.length || ids.length>32 || ids.some(id=>!s.closedStakes.some(c=>c.coinId===id)))return;
-      request.stakes={coinIds:grant?[...ids].sort():[...ids]};
+      request.stakes={coinIds:grant || zeroFee?[...ids].sort():[...ids]};
     }
+    this.scopedRequestKey=zeroFee?.requestKey??null;
     this.reviewRequest.set(structuredClone(request));this.preparedAction.set(null);
     await this.prepareReview();
   }
   async prepareReview():Promise<void> {
     const request=this.reviewRequest();if(this.pendingAction() || !request)return;
+    if(request.requestKey===this.scopedRequestKey) {
+      const snap=this.snapshot();
+      const intent=request.kind==='APPLY_STATUTES'?snap?.approvedActions.find(a=>a.proposalId===request.proposalId && a.billHash===jointZeroFeeRound.billHash):undefined;
+      const permission=this.zeroFeePreparation(request.kind,intent);
+      if(!permission || permission.requestKey!==request.requestKey || !snap ||
+        !(['registry','governance','holdings'] as const).every(k=>request.expectedInputs[k]===snap.chainEvidence[k]?.coinId) ||
+        !Object.entries(request.expectedInputs.components??{}).every(([id,coin])=>coin===snap.componentEvidence[id]?.coinId)) {
+        this.actionError.set('This zero-fee review is no longer available. Refresh the desk to check the saved transaction.');
+        return;
+      }
+    }
     this.pendingAction.set('PREPARING');this.actionError.set(null);
     try{this.setPrepared(await this.api.prepare(structuredClone(request)));}
     catch{this.actionError.set('We couldn’t finish preparing this action. Retry this same review to recover any saved progress.');}
@@ -242,7 +285,7 @@ export class GenerationCommitteeComponent implements OnInit {
       this.refresh.now()<grant.expiresAt*1000 ? grant : null;
   }
   submissionEnabled(op:GenerationOperationStatus):boolean {
-    return !!this.operations()?.executionEnabled || !!this.sponsoredSubmission(op);
+    return !!this.operations()?.executionEnabled || !!this.zeroFeeSubmission(op) || !!this.sponsoredSubmission(op);
   }
   private readonly injector=inject(Injector);
   private readonly actionTitle=viewChild<ElementRef<HTMLElement>>('actionTitle');
@@ -259,7 +302,7 @@ export class GenerationCommitteeComponent implements OnInit {
     if(this.pendingAction() || op.kind==='CREATE_RECIPIENT_VAULT')return;
     this.setPrepared(op);this.reviewRequest.set(null);this.actionError.set(null);
     if(!this.operations()?.executionEnabled && op.stage==='PREPARED' &&
-      sponsoredKinds.includes(op.kind) && !this.sponsoredSubmission(op))void this.refresh.refresh();
+      sponsoredKinds.includes(op.kind) && !this.zeroFeeSubmission(op) && !this.sponsoredSubmission(op))void this.refresh.refresh();
   }
   delayReady(when:number):boolean {return this.isCurrent() && this.refresh.now()>=when*1000;}
   operationMessage(op:GenerationOperationStatus):string {

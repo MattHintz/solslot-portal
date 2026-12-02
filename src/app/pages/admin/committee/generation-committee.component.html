@@ -68,10 +68,12 @@
       @if(actionError()){<p class="notice" role="status">{{actionError()}}</p>}
       @if(preparedAction(); as op){
         <p>{{operationMessage(op)}}</p>
-        <dl class="evidence"><dt>Maximum network fee</dt><dd>{{op.feeCapMojos}} mojos · existing test fee fund</dd>
+        <dl class="evidence"><dt>{{zeroFeeSubmission(op)?'Fee ceiling in saved review':'Maximum network fee'}}</dt><dd>{{op.feeCapMojos}} mojos@if(!zeroFeeSubmission(op)){ · existing test fee fund}</dd>
           <dt>Exact reviewed intent</dt><dd>{{op.intentHash}}</dd><dt>Saved operation</dt><dd>{{op.operationId}}</dd></dl>
         <p class="muted">This executes the displayed chain step. Paying its network fee adds no voting weight and cannot change the approved proposal.</p>
-        @if(sponsoredSubmission(op); as grant){
+        @if(zeroFeeSubmission(op)){
+          <p>The network fee for this saved Eastmoreland action is <strong>0 TXCH</strong>. Anyone who signed the round can check the receipt after Chia confirms.</p>
+        }@else if(sponsoredSubmission(op); as grant){
           <p>The organization will fund this saved transaction up to 0.001 TXCH (1,000,000,000 mojos) until {{grant.expiresAt*1000 | date:'MMM d, h:mm a'}} in your local time.</p>
         }@else if(!operations()?.executionEnabled && op.stage==='PREPARED'){<p class="notice">Chain submission is disabled for this deployment. This preparation has not been sent.</p>}
         @if(op.kind==='MINT_COLLECTION'){

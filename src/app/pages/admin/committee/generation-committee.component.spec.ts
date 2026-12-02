@@ -12,12 +12,15 @@ import { GenerationBallotService } from '../../../services/generation-ballot.ser
 import { ChiaWalletService } from '../../../services/chia-wallet.service';
 import { AdminSessionService } from '../../../services/admin-session.service';
 import bills from '../../../utils/generation-public-bill.fixture.json';
+import { jointZeroFeeRound as round, type ZeroFeePreparation, isZeroFeePreparation, canUseZeroFee } from '../../../utils/joint-zero-fee-review';
+import type {GenerationOperationStatus} from '../../../services/generation-governance.service';
 import { GovernedBill } from '../../../utils/generation-governed-bill';
 
 describe('Generation committee evidence and refresh',()=>{
   const hash=(n:string)=>'0x'+n.repeat(64);
   const runtime=environment.solslotProtocol as {generationId?:string};
   let old:string|undefined,api:jasmine.SpyObj<GenerationGovernanceService>;
+  const sessionSlot=signal<0|1>(0);
   const sessionKey=signal<string|null>(null),sessionToken=signal<string|null>(null);
   const status=():GenerationGovernanceStatus=>({generationId:hash('a'),network:'testnet11',status:'READY',
     lastCheckedAt:Math.floor(Date.now()/1000),lastAttemptAt:Math.floor(Date.now()/1000),errorCode:null,pollAfterSeconds:30,
@@ -30,7 +33,7 @@ describe('Generation committee evidence and refresh',()=>{
       pauseMask:0,pauseEpoch:0,delays:[],componentEvidence:{},chainEvidence:Object.fromEntries(['registry','governance','holdings'].map(k=>[k,
         {coinId:hash('1'),confirmedHeight:10,transitions:1}]))}});
   beforeEach(()=>{
-    sessionKey.set(null);sessionToken.set(null);
+    sessionSlot.set(0);sessionKey.set(null);sessionToken.set(null);
     old=runtime.generationId;runtime.generationId=hash('a');
     api=jasmine.createSpyObj('GenerationGovernanceService',['status','operations','prepare','submit']);api.status.and.callFake(async()=>status());
     api.operations.and.resolveTo({generationId:hash('a'),network:'testnet11',available:true,operations:[],pollAfterSeconds:30,
@@ -41,9 +44,91 @@ describe('Generation committee evidence and refresh',()=>{
       {provide:GenerationConsentService,useValue:{list:async()=>[]}},
       {provide:GenerationBallotService,useValue:{list:async()=>[],holdings:async()=>{throw new Error('not launched');}}},
       {provide:ChiaWalletService,useValue:{connectionKind:()=>null}},
-      {provide:AdminSessionService,useValue:{authoritySlot:()=>0,pubkey:sessionKey,jwt:sessionToken}}]});
+      {provide:AdminSessionService,useValue:{authoritySlot:sessionSlot,pubkey:sessionKey,jwt:sessionToken}}]});
   });
   afterEach(()=>{TestBed.resetTestingModule();if(old===undefined)delete runtime.generationId;else runtime.generationId=old;});
+  const requestKey='6384685c-c674-4e92-b63d-1d0709cf399d';
+  function originalRound() {
+    spyOn(Date,'now').and.returnValue((round.openingEnds-600)*1000);
+    runtime.generationId=round.generationId;
+    sessionKey.set('enrolled owner');sessionToken.set('original session');
+    const s=status();s.generationId=s.snapshot!.generationId=round.generationId;api.status.and.resolveTo(s);
+    const permission={proposalId:round.proposalId,holderPackageId:round.holderPackageId,feeMojos:'0' as const,
+      expiresAt:round.ends,operationId:hash('6'),intentHash:hash('7')};
+    const row:GenerationOperationStatus={generationId:round.generationId,network:'testnet11',kind:'OPEN_PROPOSAL',
+      operationId:permission.operationId,intentHash:permission.intentHash,stage:'PREPARED',transactionId:null,
+      feeCapMojos:'1000000000',createdAt:10,updatedAt:10,lastCheckedAt:null,errorCode:null,confirmedHeight:null,
+      pollAfterSeconds:30,nextAction:'REVIEW_OPERATION',zeroFeeSubmission:permission,review:{generationId:round.generationId,
+        kind:'OPEN_PROPOSAL',requestKey:'ballot:'+round.holderPackageId,packageId:round.holderPackageId,proposalId:round.proposalId,
+        selected:[{coinId:'0x5fd22f61f7760ebc13fcb9d51900644d8a5a8f7adebb591dcdc4de99d479dcc3',vaultLauncherId:hash('3')},
+          {coinId:'0xe729af94ba5a273aa08ce9fadf94395bba529814ef4ebba3e4825508803b3dea',vaultLauncherId:hash('4')}],
+        selectedWeight:20000,snapshotRoot:hash('5'),eligibleSupply:30000,requiredVotes:15000,votingClosesAt:null,feeCapMojos:1000000000}};
+    const list:GenerationOperations={generationId:round.generationId,network:'testnet11',available:true,operations:[row],
+      executionEnabled:false,maximumFeeMojos:'0',pollAfterSeconds:30};
+    api.operations.and.resolveTo(validateGenerationOperations(list));return {s,list,row};
+  }
+  it('shows an authenticated exact zero-fee submission independently of the original signed fee ceiling',async()=>{
+    const {row}=originalRound();
+    api.submit.and.resolveTo({...row,zeroFeeSubmission:undefined,stage:'SUBMITTED',transactionId:hash('8'),updatedAt:11});
+    const f=TestBed.createComponent(GenerationCommitteeComponent);f.detectChanges();await f.whenStable();
+    const desk=f.componentInstance;desk.resumeSaved(row);f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('The network fee for this saved Eastmoreland action is 0 TXCH');
+    expect(desk.submissionEnabled(row)).toBeTrue();expect(api.submit).not.toHaveBeenCalled();
+    sessionSlot.set(1);await desk.submitReviewed();expect(api.submit).not.toHaveBeenCalled();
+    sessionSlot.set(0);sessionToken.set('reconnected');expect(desk.submissionEnabled(row)).toBeFalse();
+    await desk.refresh.refresh();expect(desk.submissionEnabled(row)).toBeTrue();
+    await desk.submitReviewed();await desk.submitReviewed();expect(api.submit).toHaveBeenCalledTimes(1);
+    expect(api.submit.calls.first().args[0].feeCapMojos).toBe('1000000000');
+    expect(desk.preparedAction()?.transactionId).toBe(hash('8'));
+  });
+  it('refuses a mismatched, duplicate, already submitted, funded or expired joint permission',()=>{
+    const {list,row}=originalRound();
+    for(const patch of [{operationId:hash('9')},{intentHash:hash('9')},{proposalId:hash('9')},
+      {holderPackageId:hash('9')},{feeMojos:'1'},{expiresAt:round.ends+1}]) {
+      const foreign=structuredClone(list);Object.assign(foreign.operations[0].zeroFeeSubmission!,patch);
+      expect(()=>validateGenerationOperations(foreign)).toThrow();
+    }
+    for(const patch of [{transactionId:hash('8'),stage:'SUBMITTED'},{feeCapMojos:'0'},
+      {sponsoredSubmission:{maximumFeeMojos:'1000000000',expiresAt:round.ends}}]) {
+      const invalid=structuredClone(list);Object.assign(invalid.operations[0],patch);
+      expect(()=>validateGenerationOperations(invalid)).toThrow();
+    }
+    if(row.review?.kind!=='OPEN_PROPOSAL')throw Error('opening required');
+    row.review.selected.pop();expect(()=>validateGenerationOperations(list)).toThrow();
+    expect(canUseZeroFee('OPEN_PROPOSAL',round.ends,round.openingEnds*1000)).toBeFalse();
+    expect(canUseZeroFee('ANCHOR_VOTE',round.ends,round.ends*1000)).toBeFalse();
+  });
+  it('accepts only the four authorized preparation kinds at the pinned generation, fee and deadline',()=>{
+    const grant:ZeroFeePreparation={kind:'ANCHOR_VOTE',requestKey,holderPackageId:round.holderPackageId,
+      proposalId:round.proposalId,governanceCoinId:hash('1'),expiresAt:round.ends,feeMojos:'0'};
+    for(const kind of ['ANCHOR_VOTE','FINALIZE_VOTE','APPLY_STATUTES','UNLOCK_STAKES'] as const) {
+      expect(isZeroFeePreparation({...grant,kind},round.generationId)).toBeTrue();
+    }
+    for(const delta of [{kind:'CAST_VOTE'},{feeMojos:'1'},{proposalId:hash('2')},{holderPackageId:hash('2')},
+      {requestKey:'new'},{governanceCoinId:'missing'},{expiresAt:round.ends+1},{extra:true}]) {
+      expect(isZeroFeePreparation(Object.assign({},grant,delta),round.generationId)).toBeFalse();
+    }
+    expect(isZeroFeePreparation(grant,hash('2'))).toBeFalse();
+  });
+  it('reuses the server-owned zero-fee preparation key and refuses a retry after the governing coin changes',async()=>{
+    const {s,list}=originalRound();list.operations=[];
+    const a:ZeroFeePreparation={proposalId:round.proposalId,holderPackageId:round.holderPackageId,
+      expiresAt:round.ends,feeMojos:'0',kind:'ANCHOR_VOTE',governanceCoinId:hash('1'),requestKey};
+    list.zeroFeePreparation=a;api.operations.and.resolveTo(validateGenerationOperations(list));
+    s.snapshot!.proposal={proposalId:round.proposalId,...structuredClone(bills[0].review) as GovernedBill,
+      eligibleHoldingsRoot:hash('3'),eligibleSupply:30000,requiredVotes:15000,yesWeight:20000,ledgerSequence:0,
+      publicationIssuedAt:100,publicationExpiresAt:86500,openedAt:null,votingClosesAt:null,stage:'CONFIRMING_OPENING',selectionRule:'Whole eligible coins'};
+    api.prepare.and.rejectWith(Error('unavailable'));
+    const f=TestBed.createComponent(GenerationCommitteeComponent);f.detectChanges();await f.whenStable();
+    const desk=f.componentInstance;expect(desk.zeroFeePreparation('FINALIZE_VOTE')).toBeNull();
+    await desk.reviewAction('ANCHOR_VOTE');await desk.prepareReview();
+    expect(api.prepare).toHaveBeenCalledTimes(2);
+    for(const args of api.prepare.calls.allArgs()){expect(args[0].requestKey).toBe(requestKey);expect(args[0].feeCapMojos).toBe(0);}
+    const moved=structuredClone(s);moved.snapshot!.chainEvidence['governance'].coinId=hash('8');api.status.and.resolveTo(moved);
+    await desk.refresh.refresh();await desk.prepareReview();expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(desk.actionError()).toContain('Refresh the desk');expect(api.submit).not.toHaveBeenCalled();
+  });
+
   it('reviews explicitly selected complete closed stakes during a pause without polling or automatic submission',async()=>{
     const s=status();s.snapshot!.pauseMask=31;s.snapshot!.supply.locked=20000;
     s.snapshot!.closedStakes=[{coinId:hash('3'),ownerPuzzleHash:hash('4'),amount:10000,proposalId:hash('5')},

@@ -1,3 +1,4 @@
+import {jointZeroFeeRound} from '../../../utils/joint-zero-fee-review';
 import { CommonModule,DOCUMENT } from '@angular/common';
 import { ActivatedRoute,Router,RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -377,9 +378,13 @@ export class GenerationBallotsComponent implements OnInit {
       'The signature was not completed. Check the pending wallet request, then refresh this saved review. A lost response does not erase a recorded signature.');}
     finally{this.busy.set(null);await this.refresh.refresh();}
   }
+  isSavedJointOpening(r:GenerationBallotReview):boolean {
+    return r.kind==='OPEN_PROPOSAL' && r.generationId===jointZeroFeeRound.generationId &&
+      r.proposalId===jointZeroFeeRound.proposalId && r.packageId===jointZeroFeeRound.holderPackageId;
+  }
   async assemble(r:GenerationBallotReview):Promise<void> {
     if(this.busy() || this.expired(r) || r.stage!=='READY' ||
-      (this.catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && r.kind==='OPEN_PROPOSAL' && this.session.authoritySlot()!==0) ||
+      ((this.isSavedJointOpening(r) || this.catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && r.kind==='OPEN_PROPOSAL') && this.session.authoritySlot()!==0) ||
       !this.voteRequestFunded(r.request) ||
       (r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && (!this.operatorFeeAvailable() || this.matchesOpeningSponsorship(r))))return;
     const saved=this.savedOperation(r);

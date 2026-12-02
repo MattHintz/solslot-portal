@@ -1,3 +1,4 @@
+import {isZeroFeePreparation,isZeroFeeSubmission,ZeroFeePreparation,ZeroFeeSubmission} from '../utils/joint-zero-fee-review';
 import { HttpClient,HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -20,6 +21,7 @@ export interface GenerationOperationStatus {
   feeCapMojos:string;createdAt:number;updatedAt:number;lastCheckedAt:number|null;
   errorCode:string|null;confirmedHeight:number|null;nextAction:string;pollAfterSeconds:number;
   sponsoredSubmission?:SponsoredSubmission;
+  zeroFeeSubmission?:ZeroFeeSubmission;
   review?:MaintenanceRequest|RecipientLaunchReview|ScopedPauseReview|HolderBallotOperationReview|MintExecutionReview|FinalLaunchOperationReview|PrimarySolsBatchReview|null;
 }
 /** Once a transaction is known, stale cache responses may never make it submit-able again. */
@@ -41,6 +43,7 @@ export interface GenerationOperations {
   generationId:string;network:'testnet11';available:boolean;operations:GenerationOperationStatus[];pollAfterSeconds:number;
   executionEnabled:boolean;maximumFeeMojos:string;
   anchorSponsorship?:AnchorSponsorship;
+  zeroFeePreparation?:ZeroFeePreparation;
   maintenanceSponsorship?:MaintenanceSponsorship[];
 }
 
@@ -107,7 +110,12 @@ export function validateGenerationOperations(value:GenerationOperations):Generat
         g.stakeCoinIds.length>32 || !g.stakeCoinIds.every((id,i)=>hash(id) && (!i || id>g.stakeCoinIds[i-1])) : true)invalid();
     }
   }
+  if(value.zeroFeePreparation!==undefined && (!value.available || value.executionEnabled ||
+      !isZeroFeePreparation(value.zeroFeePreparation,value.generationId)))invalid();
+  if(value.operations.filter(op=>op.zeroFeeSubmission!==undefined).length>1)invalid();
   for(const op of value.operations){
+    if(op.zeroFeeSubmission!==undefined && (!value.available || value.executionEnabled ||
+        !isZeroFeeSubmission(op.zeroFeeSubmission,op)))invalid();
     if(op.sponsoredSubmission!==undefined){
       const s=op.sponsoredSubmission,r=op.review;
       if(!validFunding(s) || Object.keys(s).length!==2 || op.feeCapMojos!==s.maximumFeeMojos ||
