@@ -42,7 +42,7 @@
   }
   @if(assignedActions().length){
     <aside class="your-action" aria-labelledby="assigned-holder-heading">
-      <div><p class="eyebrow">Your action</p><h3 id="assigned-holder-heading">Ready for your signature</h3></div>
+      <div><p class="eyebrow">Your action</p><h3 id="assigned-holder-heading">{{hasSignableAssignedAction()?'Ready for your signature':'Your holder reviews'}}</h3></div>
       @for(action of assignedActions(); track action.review.packageId+':'+action.row.request.sgtCoinId){
         <p>{{proposalTitle(action.review.generationId,action.review.proposal)}}</p>
         <a class="primary action-link" [attr.href]="reviewHref(action.review)" (click)="openReview($event,action.review.packageId)">
@@ -162,7 +162,12 @@
           <strong>{{row.context.holding.current.coin.amount | number}} SGT · {{assigned(row)?'Your holding':'Selected holding'}}</strong>
           <small>{{signed(r,row)?'Signature recorded':confirmedReceipt(r)?'Confirmed on Chia':expired(r)?'Window closed':assigned(row)?'Your signature is needed':'Waiting for this holder wallet'}}</small></div>
         @if(signed(r,row)){<span class="approved">✓ Signed</span>}
-        @else if(assigned(row) && !expired(r) && !confirmedReceipt(r)){<button class="primary" type="button" [disabled]="!!busy() || !available() || !isCurrent() || !voteRequestFunded(r.request)" (click)="sign(r,row)">{{isJointOpening(r)?'Sign yes with my':r.kind==='OPEN_PROPOSAL'?'Sponsor with':'Vote yes with'}} {{row.context.holding.current.coin.amount | number}} SGT</button>}
+        @else if(assigned(row) && !expired(r) && !confirmedReceipt(r)){
+          @let reason=signBlock(r,row);
+          <div><button class="primary" type="button" [disabled]="!!reason" [attr.aria-describedby]="reason ? 'sign-help-'+r.packageId+'-'+row.request.sgtCoinId : null" (click)="sign(r,row)">{{isJointOpening(r)?'Sign yes with my':r.kind==='OPEN_PROPOSAL'?'Sponsor with':'Vote yes with'}} {{row.context.holding.current.coin.amount | number}} SGT</button>
+          @if(reason){<p [id]="'sign-help-'+r.packageId+'-'+row.request.sgtCoinId">{{reason}}</p>
+            @if(!busy()){<button type="button" (click)="refreshAction()">Refresh this review</button>}}
+          </div>}
         </div>
         <details class="wallet-match"><summary>{{assigned(row) && row.request.typedData ? 'Wallet message · '+row.request.typedData.domain.name : 'Holding details'}}</summary>
           @if(assigned(row) && row.request.typedData; as message){<p>Look for “{{message.domain.name}}” in your {{walletLabel(row)}}. Match these fields to this holding.</p>
@@ -200,8 +205,10 @@
         }@else if((isSavedJointOpening(r) || r.kind==='OPEN_PROPOSAL' && catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId) && session.authoritySlot()!==0){
           <p role="status">Both holder signatures are saved. The owner administrator can now submit the opening.</p>
         }@else{
-          <p role="status">All selected holder signatures are saved. Review the exact transaction next.</p>
-          <button class="primary" type="button" [disabled]="!!busy()" (click)="assemble(r)">Review signed transaction for submission</button>
+          @let reason=assembleBlock(r);
+          <p role="status" [id]="'assemble-help-'+r.packageId">{{reason || 'All selected holder signatures are saved. Review the exact transaction next.'}}</p>
+          @if(reason && !busy()){<button type="button" (click)="refreshAction()">Refresh this review</button>}
+          <button class="primary" type="button" [disabled]="!!reason" [attr.aria-describedby]="'assemble-help-'+r.packageId" (click)="assemble(r)">Review signed transaction for submission</button>
         }
       }
       <details><summary>Exact proposal and network fee</summary><dl><dt>Proposal</dt><dd>{{r.proposalId}}</dd><dt>Bill</dt><dd>{{r.proposal.billHash}}</dd>

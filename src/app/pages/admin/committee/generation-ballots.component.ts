@@ -76,6 +76,7 @@ export class GenerationBallotsComponent implements OnInit {
   readonly pending=signal<HolderBallotRequest|null>(this.restore());
   readonly assignedActions=computed(()=>this.reviews().flatMap(review=>review.holders
     .filter(row=>this.assigned(row) && !this.signed(review,row) && !this.expired(review) && !this.confirmedReceipt(review)).map(row=>({review,row}))));
+  readonly hasSignableAssignedAction=computed(()=>this.assignedActions().some(({review,row})=>!this.signBlock(review,row)));
   readonly selectedWeight=computed(()=>this.catalog()?.holdings.filter(h=>this.coinIds().includes(h.coinId)).reduce((s,h)=>s+h.amount,0)??0);
   private readonly catalogSession=signal<{key:string;token:string}|null>(null);
   readonly openingSponsorship=computed(()=>{
@@ -363,9 +364,35 @@ export class GenerationBallotsComponent implements OnInit {
     const eligible=pending.selected.filter(row=>catalog.holdings.some(h=>h.coinId===row.coinId && h.vaultLauncherId===row.vaultLauncherId));
     this.coinIds.set(eligible.map(h=>h.coinId));this.savePending(null);this.error.set(null);
   }
+  private deskBlock():string|null {
+    if(this.busy())return 'Finish the current action first.';
+    if(!this.session.pubkey() || !this.session.jwt())return 'Sign in with the wallet assigned to this review.';
+    if(!this.available() || !this.isCurrent())return 'The desk needs a current committee check. Refresh this review to continue.';
+    return null;
+  }
+  signBlock(r:GenerationBallotReview,row:HolderRow):string|null {
+    if(this.signed(r,row))return 'Your signature is saved.';
+    if(this.expired(r))return 'The signing window has closed.';
+    if(!this.assigned(row))return 'Only the holder assigned to this row can sign.';
+    return this.deskBlock() ?? (!this.voteRequestFunded(r.request)
+      ? 'The desk could not verify company funding for this review. Refresh the review. Your selection is saved.' : null);
+  }
+  assembleBlock(r:GenerationBallotReview):string|null {
+    if(this.expired(r))return 'The signing window has closed.';
+    if(r.stage!=='READY')return 'Waiting for the remaining holder signatures.';
+    if((this.isSavedJointOpening(r) || (r.kind==='OPEN_PROPOSAL' && this.catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId)) && this.session.authoritySlot()!==0)
+      return 'Both holder signatures are saved. The owner administrator can now submit the opening.';
+    return this.deskBlock() ?? (!this.voteRequestFunded(r.request) ||
+      (r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && (!this.operatorFeeAvailable() || this.matchesOpeningSponsorship(r)))
+      ? 'The desk could not verify funding for submission. All signatures are saved. Refresh this review before continuing.' : null);
+  }
+  refreshAction():void {
+    if(this.busy())return;
+    this.refreshCommittee.emit();
+    if(this.available())void this.refresh.refresh();
+  }
   async sign(r:GenerationBallotReview,row:HolderRow):Promise<void> {
-    if(this.busy() || this.expired(r) || this.signed(r,row) || !this.assigned(row) || !this.available() || !this.isCurrent() ||
-      !this.voteRequestFunded(r.request))return;
+    if(this.signBlock(r,row))return;
     const owner=this.session.pubkey(),token=this.session.jwt();
     this.selected.set(r);this.signingWallet.set(this.walletLabel(row));this.busy.set('SIGNING');this.error.set(null);
     try{
@@ -383,19 +410,18 @@ export class GenerationBallotsComponent implements OnInit {
       r.proposalId===jointZeroFeeRound.proposalId && r.packageId===jointZeroFeeRound.holderPackageId;
   }
   async assemble(r:GenerationBallotReview):Promise<void> {
-    if(this.busy() || this.expired(r) || r.stage!=='READY' ||
-      ((this.isSavedJointOpening(r) || this.catalog()?.openingSponsorshipGroup?.proposalId===r.proposalId && r.kind==='OPEN_PROPOSAL') && this.session.authoritySlot()!==0) ||
-      !this.voteRequestFunded(r.request) ||
-      (r.kind==='OPEN_PROPOSAL' && r.feeCapMojos==='0' && (!this.operatorFeeAvailable() || this.matchesOpeningSponsorship(r))))return;
+    if(this.assembleBlock(r))return;
     const saved=this.savedOperation(r);
-    if(saved){this.openOperation(r,saved);return;}
+    if(saved){await this.openOperation(r,saved);return;}
     this.selected.set(r);this.busy.set('ASSEMBLING');this.error.set(null);
     try{
       const op=await this.api.assemble(r);
       this.recentOperation.set(op);
       await this.openOperation(r,op);
     }
-    catch{this.error.set('The exact transaction could not be prepared. Keep this review and check saved transactions before retrying.');}
+    catch(error){this.error.set(error instanceof HttpErrorResponse && [0,502,503,504].includes(error.status)
+      ? 'Your holder signatures are saved. The committee service could not confirm preparation. Check saved transactions before retrying. No one needs to sign again.'
+      : 'The exact transaction could not be prepared. Keep this review and check saved transactions before retrying.');}
     finally{this.busy.set(null);await this.refresh.refresh();}
   }
 }

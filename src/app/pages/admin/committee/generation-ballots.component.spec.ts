@@ -62,6 +62,30 @@ describe('Holder voting lifecycle UX',()=>{
     expect(()=>validateHolderCatalog({...c,openingSponsorship:sponsoredCatalog().openingSponsorship})).toThrow();
     c.holdings[0].amount--;expect(()=>validateHolderCatalog(c)).toThrow();
   });
+  it('explains a stale joint signing button and refreshes the review without signing',fakeAsync(()=>{
+    const r=review(),c=jointCatalog(),g=c.openingSponsorshipGroup;
+    r.feeCapMojos=g.maximumFeeMojos;r.request.feeCapMojos=Number(g.maximumFeeMojos);
+    session.authoritySlot=signal(1);session.pubkey=signal(r.holders[1].context.owner.publicKey);
+    api.list.and.resolveTo([r]);api.holdings.and.resolveTo(c);
+    const f=create();flushMicrotasks();f.componentRef.setInput('isCurrent',false);f.detectChanges();
+    const el=Array.from<HTMLButtonElement>(f.nativeElement.querySelectorAll('article.review button')).find(b=>b.textContent?.includes('Sign yes with my'))!;
+    expect(el.disabled).toBeTrue();expect(document.getElementById(el.getAttribute('aria-describedby')!)?.textContent).toContain('current committee check');
+    expect(f.nativeElement.textContent).not.toContain('Ready for your signature');
+    const refresh=jasmine.createSpy();f.componentInstance.refreshCommittee.subscribe(refresh);
+    const count=api.holdings.calls.count();Array.from<HTMLButtonElement>(f.nativeElement.querySelectorAll('button')).find(b=>b.textContent?.includes('Refresh this review'))!.click();
+    flushMicrotasks();expect(refresh).toHaveBeenCalledTimes(1);expect(api.holdings.calls.count()).toBeGreaterThan(count);
+    f.componentRef.setInput('isCurrent',true);f.detectChanges();expect(el.disabled).toBeFalse();expect(el.hasAttribute('aria-describedby')).toBeFalse();
+    expect(api.sign).not.toHaveBeenCalled();expect(api.assemble).not.toHaveBeenCalled();f.destroy();
+  }));
+  it('keeps both signatures visible when the server cannot confirm preparation',fakeAsync(()=>{
+    const r=review();r.stage='READY';r.signatures=r.holders.map(row=>({coinId:row.request.sgtCoinId,signedAt:r.createdAt+1}));
+    api.list.and.resolveTo([r]);api.assemble.and.rejectWith(new HttpErrorResponse({status:503}));
+    const f=create();flushMicrotasks();f.detectChanges();const b=f.componentInstance;
+    f.componentRef.setInput('isCurrent',false);f.detectChanges();void b.assemble(r);flushMicrotasks();expect(api.assemble).not.toHaveBeenCalled();
+    f.componentRef.setInput('isCurrent',true);f.detectChanges();void b.assemble(r);flushMicrotasks();f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Check saved transactions before retrying');
+    expect(b.reviews()[0].signatures.length).toBe(2);expect(api.sign).not.toHaveBeenCalled();f.destroy();
+  }));
   it('lets the owner save the exact two-holder review in one click without opening a wallet or submitting',fakeAsync(()=>{
     const c=jointCatalog(),g=c.openingSponsorshipGroup,r=review();
     session.authoritySlot=signal(0);api.list.and.resolveTo([]);api.holdings.and.resolveTo(c);
