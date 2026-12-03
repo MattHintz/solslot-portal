@@ -8,6 +8,7 @@ export const jointZeroFeeRound = Object.freeze({
   billHash: '0xe59f6656f09126f331f485b4e8f38fe4b646ff118374b7bc76d5ca8864edf396',
   openingEnds: 1796252400,
   ends: 1796256000,
+  closeoutEnds: 1796258700,
 });
 
 export type ZeroFeeMaintenance = 'ANCHOR_VOTE'|'FINALIZE_VOTE'|'APPLY_STATUTES'|'UNLOCK_STAKES';
@@ -24,19 +25,26 @@ const holderCoins=new Set([
 ]);
 const maintenance=new Set(['ANCHOR_VOTE','FINALIZE_VOTE','APPLY_STATUTES','UNLOCK_STAKES']);
 
-function matchesRound(a:RoundAuthority,generation:string):boolean {
+const closeoutRequestKeys = new Map<string,string>([
+  ['FINALIZE_VOTE','3bf53192-b89c-4d39-bf5c-df6dea2efbfa'],
+  ['APPLY_STATUTES','1f4642af-2f52-490e-a899-9c91b7e8499f'],
+  ['UNLOCK_STAKES','d9faccf3-a3f6-4078-bd30-b0e48dc264a4'],
+]);
+
+function matchesRound(a:RoundAuthority,generation:string,kind:string,requestKey?:string):boolean {
   return !!a && generation===jointZeroFeeRound.generationId && a.proposalId===jointZeroFeeRound.proposalId &&
     a.holderPackageId===jointZeroFeeRound.holderPackageId && a.feeMojos==='0' &&
-    Number.isSafeInteger(a.expiresAt) && a.expiresAt>0 && a.expiresAt<=jointZeroFeeRound.ends;
+    Number.isSafeInteger(a.expiresAt) && a.expiresAt>0 && (a.expiresAt<=jointZeroFeeRound.ends ||
+      (a.expiresAt===jointZeroFeeRound.closeoutEnds && typeof requestKey==='string' && closeoutRequestKeys.get(kind)===requestKey));
 }
 
 export function isZeroFeePreparation(a:ZeroFeePreparation,generation:string):boolean {
-  return matchesRound(a,generation) && Object.keys(a).length===7 && maintenance.has(a.kind) &&
+  return !!a && matchesRound(a,generation,a.kind,a.requestKey) && Object.keys(a).length===7 && maintenance.has(a.kind) &&
     hash(a.governanceCoinId) && uuid(a.requestKey);
 }
 
 export function isZeroFeeSubmission(a:ZeroFeeSubmission,op:GenerationOperationStatus):boolean {
-  if (!matchesRound(a,op.generationId) || Object.keys(a).length!==6 || op.network!=='testnet11' ||
+  if (!matchesRound(a,op.generationId,op.kind,op.review?.requestKey) || Object.keys(a).length!==6 || op.network!=='testnet11' ||
       op.stage!=='PREPARED' || op.transactionId!==null || op.sponsoredSubmission!==undefined ||
       a.operationId!==op.operationId || a.intentHash!==op.intentHash || !hash(a.operationId) || !hash(a.intentHash)) return false;
   const r=op.review;
@@ -53,6 +61,10 @@ export function isZeroFeeSubmission(a:ZeroFeeSubmission,op:GenerationOperationSt
 }
 
 export function canUseZeroFee(kind:string,expires:number,nowMs:number):boolean {
+  if (expires>jointZeroFeeRound.ends) {
+    return expires===jointZeroFeeRound.closeoutEnds && closeoutRequestKeys.has(kind) &&
+      nowMs>=jointZeroFeeRound.ends*1000 && nowMs<expires*1000;
+  }
   const deadline=kind==='OPEN_PROPOSAL'?Math.min(expires,jointZeroFeeRound.openingEnds):expires;
   return nowMs>=0 && nowMs<deadline*1000;
 }
