@@ -110,6 +110,47 @@ describe('Generation committee evidence and refresh',()=>{
     }
     expect(isZeroFeePreparation(grant,hash('2'))).toBeFalse();
   });
+  it('accepts the observed closeout permission and binds each of the final three steps to its assigned request',()=>{
+    const {list,row}=originalRound();list.operations=[];
+    const grant:ZeroFeePreparation={kind:'APPLY_STATUTES',requestKey:'1f4642af-2f52-490e-a899-9c91b7e8499f',
+      holderPackageId:round.holderPackageId,proposalId:round.proposalId,expiresAt:1796258700,feeMojos:'0',
+      governanceCoinId:'0x5d6e6a1773bba99671fd64984780bb9d8b871a1f262b0721b1291d3d8aa5e308'};
+    for (const [kind,key] of [
+      ['FINALIZE_VOTE','3bf53192-b89c-4d39-bf5c-df6dea2efbfa'], ['APPLY_STATUTES',grant.requestKey],
+      ['UNLOCK_STAKES','d9faccf3-a3f6-4078-bd30-b0e48dc264a4']] as const) {
+      list.zeroFeePreparation={...grant,kind,requestKey:key};
+      expect(validateGenerationOperations(list)).toBe(list);
+      expect(canUseZeroFee(kind,grant.expiresAt,round.ends*1000-1)).toBeFalse();
+      expect(canUseZeroFee(kind,grant.expiresAt,round.ends*1000)).toBeTrue();
+      expect(canUseZeroFee(kind,grant.expiresAt,grant.expiresAt*1000-1)).toBeTrue();
+      expect(canUseZeroFee(kind,grant.expiresAt,grant.expiresAt*1000)).toBeFalse();
+    }
+    for (const change of [{kind:'ANCHOR_VOTE'},{kind:'OPEN_PROPOSAL'},{kind:'CAST_VOTE'},
+        {kind:'FINALIZE_VOTE'},{requestKey},{feeMojos:'1'},{expiresAt:grant.expiresAt-1},
+        {expiresAt:grant.expiresAt+1},{proposalId:hash('1')},{holderPackageId:hash('1')}]) {
+      const invalid=structuredClone(list);Object.assign(invalid.zeroFeePreparation!,grant,change);
+      expect(()=>validateGenerationOperations(invalid)).toThrow();
+    }
+    expect(canUseZeroFee('OPEN_PROPOSAL',grant.expiresAt,round.ends*1000)).toBeFalse();
+    expect(canUseZeroFee('ANCHOR_VOTE',grant.expiresAt,round.ends*1000)).toBeFalse();
+    // The same late expiry cannot extend the previously signed opening.
+    row.zeroFeeSubmission!.expiresAt=grant.expiresAt;
+    expect(()=>validateGenerationOperations({...list,operations:[row]})).toThrow();
+  });
+  it('recovers only a prepared closeout receipt matching its kind, key, intent and original owner scope',()=>{
+    const {list,row}=originalRound();
+    const key='d9faccf3-a3f6-4078-bd30-b0e48dc264a4';
+    row.kind='UNLOCK_STAKES';row.feeCapMojos='0';row.zeroFeeSubmission!.expiresAt=1796258700;
+    row.review={generationId:round.generationId,kind:'UNLOCK_STAKES',requestKey:key,
+      feeCapMojos:0,expectedInputs:{registry:hash('1'),governance:hash('2'),holdings:hash('3')},
+      stakes:{coinIds:[hash('4'),hash('5')]}};
+    expect(validateGenerationOperations(list)).toBe(list);
+    for (const change of [{requestKey:'1f4642af-2f52-490e-a899-9c91b7e8499f'},{requestKey},
+        {feeCapMojos:1},{stakes:{coinIds:[hash('4')]}},{generationId:hash('a')}]) {
+      const foreign=structuredClone(list);Object.assign(foreign.operations[0].review!,change);
+      expect(()=>validateGenerationOperations(foreign)).toThrow();
+    }
+  });
   it('reuses the server-owned zero-fee preparation key and refuses a retry after the governing coin changes',async()=>{
     const {s,list}=originalRound();list.operations=[];
     const a:ZeroFeePreparation={proposalId:round.proposalId,holderPackageId:round.holderPackageId,
