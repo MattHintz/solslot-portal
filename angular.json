@@ -75,7 +75,7 @@
             },
             "mainnet-founders": {
               "browser": "src/main.founders.ts",
-              "index": "src/index.founders.html",
+              "index": { "input": "src/index.founders.html", "output": "index.html" },
               "optimization": { "fonts": false, "styles": { "inlineCritical": false } },
               "fileReplacements": [
                 { "replace": "src/environments/environment.ts", "with": "src/environments/environment.mainnet-founders.ts" },
