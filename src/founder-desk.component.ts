@@ -1,3 +1,4 @@
+import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { ConfirmedAdmin } from './confirmed-admin.component';
 import { FormsModule } from '@angular/forms';
@@ -20,6 +21,7 @@ export class FounderDesk extends GenesisComponent {
   readonly wallets = signal<BrowserWallet[]>([]);
   private selected?: BrowserWallet;
   private chosen?: NativeWalletApp;
+  readonly remote=inject(MainnetBaseWalletConnect);
   readonly native=inject(NativeFounderWallet);
   readonly receipt=signal<PreparedFounderAllocation|null>(null);
   readonly receive=signal<FounderAllocation|null>(null);
@@ -30,7 +32,7 @@ export class FounderDesk extends GenesisComponent {
   referenceAddress='';
   constructor() {
     super();
-    const route=()=>{this.native.reset();this.isOperational.set(location.hash==='#approvals');if(!this.isOperational())void this.ngOnInit();};
+    const route=()=>{this.native.reset();this.remote.reset();this.isOperational.set(location.hash==='#approvals');if(!this.isOperational())void this.ngOnInit();};
     window.addEventListener('hashchange',route);inject(DestroyRef).onDestroy(()=>window.removeEventListener('hashchange',route));
     try{this.referenceAddress=localStorage.getItem('solslot.founders.mainnet.referenceAddress')||'';}catch{}
     inject(DestroyRef).onDestroy(watchBrowserWallets(values=>this.wallets.set(values)));
@@ -38,16 +40,22 @@ export class FounderDesk extends GenesisComponent {
   ready() { return this.publicStatus()?.enabled && this.publicStatus()?.network === 'mainnet'; }
   async useWallet(w:BrowserWallet) {
     if (!this.ready() || this.pending() || !this.wallets().includes(w)) return;
-    this.chosen=undefined;this.native.reset();this.selected = w;
+    this.remote.reset();this.chosen=undefined;this.native.reset();this.selected = w;
     try {
       if (this.ownerToken()) await this.claimOwner('injected');
       else if(this.enrollmentToken()) await this.acceptInvite('injected');
       else await this.signIn('injected');
     } finally {this.selected=undefined;}
   }
+  async useBaseRemote() {
+    if(!this.ready()||this.pending()||this.allocationBusy())return;
+    this.native.reset();this.selected=undefined;this.chosen=undefined;
+    if(this.ownerToken())await this.claimOwner('walletconnect');
+    else if(this.enrollmentToken())await this.acceptInvite('walletconnect');else await this.signIn('walletconnect');
+  }
   async useChia(app:NativeWalletApp) {
     if (!this.ready() || this.pending() || this.allocationBusy()) return;
-    this.selected=undefined;this.chosen=app;this.nativeApp.set(app);
+    this.remote.reset();this.selected=undefined;this.chosen=app;this.nativeApp.set(app);
     try {
       if(this.ownerToken())await this.claimOwner('chia');
       else if(this.enrollmentToken())await this.acceptInvite('chia');
@@ -58,9 +66,23 @@ export class FounderDesk extends GenesisComponent {
       }
     } finally {this.chosen=undefined;}
   }
+  protected override async beforeClaimOwner(kind:'chia'|'injected'|'walletconnect'):Promise<string>{
+    // A founder link is single-use. Keep it usable on another device when pairing is declined or the wallet is on another network.
+    const owner=await this.connect(kind);
+    if(kind==='injected'){
+      const provider=this.selected?.provider;
+      if(!provider || Number(await provider.request({method:'eth_chainId'}))!==8453)
+        throw new Error('Switch the selected wallet to Base mainnet, then try again. Your invitation has not been used.');
+      const accounts=await provider.request({method:'eth_accounts'});
+      if(!Array.isArray(accounts)||String(accounts[0]).toLowerCase()!==owner.toLowerCase())
+        throw new Error('The selected account changed. Reconnect before claiming your invitation.');
+    }
+    return owner;
+  }
   protected override async connect(kind:'chia'|'injected'|'walletconnect'):Promise<string>{
     if(!this.ready())throw new Error('Mainnet enrollment is closed.');
     if(kind==='chia' && this.chosen)return this.native.connect(this.chosen,this.chosen==='reference'?this.referenceAddress.trim():'');
+    if(kind==='walletconnect')return this.wallet.connectMainnetPairedProvider(await this.remote.connect());
     if(kind==='injected' && this.selected)return this.wallet.connectInjected(this.selected.provider);
     throw new Error('Choose your enrolled administrator wallet.');
   }
@@ -75,7 +97,7 @@ export class FounderDesk extends GenesisComponent {
       release:this.productionPins().release,nonce:p.nonce,expiresAt:p.expiresAt});
   }
   async copyPairing() {
-    const uri=this.native.pairing();
+    const uri=this.remote.uri()||this.native.pairing();
     if(uri)try{await navigator.clipboard.writeText(uri);}
     catch{this.error.set('Select and copy the private pairing link in the field.');}
   }
@@ -105,7 +127,7 @@ export class FounderDesk extends GenesisComponent {
       generationAllocationMatches(a,p);this.receipt.set(p);
     }catch(e){this.error.set(this.describe(e));}finally{this.allocationBusy.set(false);}
   }
-  async confirmAllocation(app:NativeWalletApp|'base', w?:BrowserWallet) {
+  async confirmAllocation(app:NativeWalletApp|'base'|'walletconnect', w?:BrowserWallet) {
     if(this.allocationBusy() || this.pending())return;
     const a=this.receive(),p=this.receipt();
     if(!a || !p || p.acknowledgedAt!==null)return;
@@ -114,14 +136,15 @@ export class FounderDesk extends GenesisComponent {
       const s=this.requireSession();generationAllocationMatches(a,p);
       let signature:string;
       if(nativeWalletId(s.wallet)){
-        if(app==='base')throw new Error('Choose your enrolled Chia wallet.');
+        if(app==='base'||app==='walletconnect')throw new Error('Choose your enrolled Chia wallet.');
         if(await this.native.connect(app,app==='reference'?this.referenceAddress.trim():'')!==s.wallet)throw new Error('Use the Chia wallet enrolled for this seat.');
         this.sameFounder(s);
         signature=await this.native.sign(p,{purpose:'receive-founding-sgt',wallet:s.wallet,generation:a.generationId,
             release:a.releaseHash,slot:s.slot,allocation:p});
       }else{
-        if(app!=='base'||!w||!this.wallets().includes(w) || !p.typedData)throw new Error('Select your enrolled Base wallet.');
-        if((await this.wallet.connectInjected(w.provider)).toLowerCase()!==s.wallet.toLowerCase())throw new Error('Choose your enrolled Base account.');
+        if(!p.typedData || !(app==='walletconnect'||app==='base'&&w&&this.wallets().includes(w)))throw new Error('Select your enrolled Base wallet.');
+        const owner=app==='walletconnect'?await this.wallet.connectMainnetPairedProvider(await this.remote.connect()):await this.wallet.connectInjected(w!.provider);
+        if(owner.toLowerCase()!==s.wallet.toLowerCase()){if(app==='walletconnect')this.remote.reset();throw new Error('Choose your enrolled Base account.');}
         this.sameFounder(s);
         signature=await this.wallet.signFounderAllocation(p.typedData,a,p);
       }
@@ -138,6 +161,7 @@ export class FounderDesk extends GenesisComponent {
     if(http?.status===409)return 'Your receiving vault is waiting for a fresh mainnet confirmation. Check again later.';
     return e instanceof Error?e.message:'The desk could not check this review. Try checking again.';
   }
-  override async logout(){this.native.reset();this.receipt.set(null);this.receive.set(null);await super.logout();}
-  override ngOnDestroy(){this.native.reset();super.ngOnDestroy();}
+  protected override async disconnectAdminWallet(){this.wallet.forgetAdminProvider();}
+  override async logout(){this.remote.reset();this.native.reset();this.receipt.set(null);this.receive.set(null);await super.logout();}
+  override ngOnDestroy(){this.remote.reset();this.native.reset();super.ngOnDestroy();}
 }

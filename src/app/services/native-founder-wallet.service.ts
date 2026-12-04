@@ -1,3 +1,4 @@
+import {privatePairingQr} from '../utils/private-pairing-qr';
 import { Injectable, signal } from '@angular/core';
 import { concat, getBytes, hexlify, sha256, toUtf8Bytes } from 'ethers';
 import {AugSchemeMPL,JacobianPoint} from 'chia-bls';
@@ -69,19 +70,24 @@ export function verifyBls(publicKey:string,digest:string,signature:string) {
   if(pk.isInfinity || sig.isInfinity || !pk.isValid() || !sig.isValid() || !AugSchemeMPL.verify(pk,getBytes(digest),sig))
     throw new Error('The Chia signature did not verify for the selected wallet and message.');
 }
-const timed=async <T>(p:Promise<T>,ms:number):Promise<T>=>{
-  let id:ReturnType<typeof setTimeout>|undefined;
-  try{return await Promise.race([p,new Promise<never>((_,reject)=>{id=setTimeout(()=>reject(new Error('The wallet request expired. Close the old wallet prompt and retry.')),ms);})]);}
-  finally{clearTimeout(id);}
-};
+function timed<T>(p:Promise<T>,ms:number,signal:AbortSignal):Promise<T>{
+  return new Promise<T>((resolve,reject)=>{
+    const stop=()=>{clean();reject(new Error('Chia wallet pairing cancelled. Choose your wallet to try again.'));};
+    const clean=()=>{clearTimeout(id);signal.removeEventListener('abort',stop);};
+    const id=setTimeout(()=>{clean();reject(new Error('The wallet request expired. Close the old wallet prompt and retry.'));},ms);
+    signal.addEventListener('abort',stop,{once:true});
+    p.then(v=>{clean();resolve(v);},e=>{clean();reject(e);});
+    if(signal.aborted)stop();
+  });
+}
 const hex=(s:unknown)=>typeof s==='string'?'0x'+s.replace(/^0x/i,'').toLowerCase():'';
 
 @Injectable({providedIn:'root'})
 export class NativeFounderWallet {
-  readonly pairing=signal<string|null>(null);
+  readonly pairing=signal<string|null>(null);readonly qr=signal('');
   readonly stage=signal('');
   private client?:SignClient; private clientInit?:Promise<SignClient>;
-  private session?:WsSession; private app?:NativeWalletApp; private revision=0; private binding=''; private address=''; private key=''; private pinnedAddress='';
+  private pending=new AbortController();private session?:WsSession; private app?:NativeWalletApp; private revision=0; private binding=''; private address=''; private key=''; private pinnedAddress='';
   private async transport():Promise<SignClient> {
     if(!this.clientInit) this.clientInit=(async()=>{
       const {default:Client}=await import('@walletconnect/sign-client');
@@ -102,7 +108,7 @@ export class NativeFounderWallet {
   }
   private async rpc(rev:number,method:string,params:Record<string,unknown>,ms=90_000):Promise<any> {
     const s=this.guard(rev);
-    const result=await timed(this.client!.request({topic:s.topic,chainId:CHAIN,request:{method,params}}),ms);
+    const result=await timed(this.client!.request({topic:s.topic,chainId:CHAIN,request:{method,params}}),ms,this.pending.signal);
     this.guard(rev);return result;
   }
   private async currentAddress(rev:number):Promise<string>{
@@ -137,15 +143,15 @@ export class NativeFounderWallet {
     }
     this.reset(); const rev=this.revision; this.app=app;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
     try{
-      const client=await timed(this.transport(),15_000);if(rev!==this.revision)return abort();
+      const client=await timed(this.transport(),15_000,this.pending.signal);if(rev!==this.revision)return abort();
       const methods=[addressMethod(app),signMethod(app),...(spends?['chip0002_signCoinSpends']:[])];
-      const {uri,approval}=await timed(client.connect({requiredNamespaces:{chia:{chains:[CHAIN],methods,events:[]}}}),15_000);
+      const {uri,approval}=await timed(client.connect({requiredNamespaces:{chia:{chains:[CHAIN],methods,events:[]}}}),15_000,this.pending.signal);
       if(rev!==this.revision)return abort();
-      if(!uri?.startsWith('wc:'))throw new Error('The wallet relay did not return a new pairing link. Try again.');
-      this.pairing.set(uri);this.stage.set('Approve the connection in your Chia wallet.');
-      const session=await timed(approval().then(s=>{if(rev!==this.revision){void client.disconnect({topic:s.topic,reason:{code:6000,message:'Pairing expired'}}).catch(()=>{});return abort();}return s;}),120_000);
+      if(!uri?.startsWith('wc:')||uri.length>2048)throw new Error('The wallet relay did not return a new pairing link. Try again.');
+      this.pairing.set(uri);void privatePairingQr(uri).then(png=>{if(rev===this.revision&&this.pairing()===uri)this.qr.set(png);}).catch(()=>{});this.stage.set('Approve the connection in your Chia wallet.');
+      const session=await timed(approval().then(s=>{if(rev!==this.revision){void client.disconnect({topic:s.topic,reason:{code:6000,message:'Pairing expired'}}).catch(()=>{});return abort();}return s;}),120_000,this.pending.signal);
       if(rev!==this.revision){void client.disconnect({topic:session.topic,reason:{code:6000,message:'Pairing cancelled'}}).catch(()=>{});return abort();}
-      this.session=session;this.binding=JSON.stringify(session.namespaces);this.guard(rev);this.pairing.set(null);
+      this.session=session;this.binding=JSON.stringify(session.namespaces);this.guard(rev);this.pairing.set(null);this.qr.set('');
       this.address=await this.currentAddress(rev);
       if(app==='sage'){this.key=this.address;this.stage.set('Review the administrator message in Sage.');return 'chia_bls:'+this.key;}
       this.stage.set('Sign the address check, then the administrator message. Both cost zero XCH.');
@@ -179,8 +185,8 @@ export class NativeFounderWallet {
     }finally{this.stage.set('');}
   }
   reset():void {
-    ++this.revision; const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
-    this.pairing.set(null);this.stage.set('');
+    ++this.revision;this.pending.abort();this.pending=new AbortController(); const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
+    this.pairing.set(null);this.qr.set('');this.stage.set('');
     if(old&&this.client)void this.client.disconnect({topic:old.topic,reason:{code:6000,message:'Closed founder desk connection'}}).catch(()=>{});
   }
 }

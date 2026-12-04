@@ -8,3 +8,5 @@
 .access-panel{border:1px solid #365448;border-radius:1rem;background:#10271f;padding:clamp(1rem,4vw,2.7rem);overflow-wrap:anywhere}
 .administrator-row{display:grid;gap:.4rem;padding-block:1rem;border-bottom:1px solid #345744}
 @media(max-width:460px){.desk-nav{align-items:flex-start;flex-direction:column;gap:0}.desk-nav nav{gap:.7rem}}
+
+.pair-box{display:grid;gap:.75rem;max-width:100%}.pair-box img{max-width:100%;height:auto;border-radius:.5rem}.pair-box label{min-width:0}.pair-box input{max-width:100%}

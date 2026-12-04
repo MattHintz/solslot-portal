@@ -4,9 +4,11 @@
 @else if(seat()===null){
   <p>Signing in costs zero and approves no proposal. Sage supports signing the Chia identity transaction. Chia Blockchain can be used for founder enrollment and receiving-vault confirmation.</p>
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
-  @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div>
+  <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
+  @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
 } @else {
   <p>Signed in as administrator {{seat()}}.</p>
+  @if(pairedSeat()){<button type="button" [disabled]="busy()" (click)="repairPair()">Pair my Base wallet again</button>}
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="refresh()">Check saved approvals</button><button type="button" (click)="logout()">Sign out</button></div>
   @for(r of rows();track r.packageId){<article><h2>{{label(r)}}</h2><p>{{r.signatures.length}} of 2 approvals recorded.</p>
   <button type="button" [disabled]="busy()" (click)="chosen.set(r)">Review this action</button></article>}
@@ -15,6 +17,7 @@
     <p>Maximum network fee for this action: {{r.feeCapMojos}} mojos. Your administrator identity remains in its vault.</p>
     <p>Package <code>{{r.packageId}}</code></p>
     <details open><summary>Exact reviewed terms</summary><pre>{{details(r)}}</pre></details>
+    @if(myChallenge(r);as c){<details><summary>Compare the wallet message</summary><p>Identity coin <code>{{c.coinId}}</code></p><p>Delegated puzzle hash <code>{{c.delegatedPuzzleHash}}</code></p></details>}
     @if(canSign(r)){<button type="button" [disabled]="busy()" (click)="sign()">{{signLabel()}}</button>}
     @else {<p role="status">This review no longer needs a signature from your seat. Check saved approvals for updates.</p>}
   </section>}

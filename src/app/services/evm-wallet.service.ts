@@ -140,6 +140,15 @@ export class EvmWalletService {
     return address;
   }
 
+  /** A v4-only session with a single Base account, negotiated by the administrator desk. */
+  async connectMainnetPairedProvider(eth:InjectedEthereum):Promise<string>{
+    if(!eth || environment.chiaNetwork!=='mainnet'||environment.eip712ChainId!==8453)throw new Error('Base mainnet connection required.');
+    const address=await this.connectInjected(eth);
+    if(this.eip1193!==eth || (await eth.request({method:'eth_chainId'}))!=='0x2105')throw new Error('The selected Base wallet changed.');
+    this._state.set({kind:'connected',address,connection:'paired-base'});return address;
+  }
+  forgetAdminProvider(){this.handleDisconnect();}
+
   /**
    * Connect via WalletConnect v2.  Opens the WC QR modal in desktop browsers.
    * Requires `environment.walletConnectProjectId` to be set.
@@ -1215,7 +1224,7 @@ export class EvmWalletService {
 
 export type EvmState =
   | { kind: 'disconnected' }
-  | { kind: 'connected'; address: string; connection: 'injected' | 'walletconnect' };
+  | { kind: 'connected'; address: string; connection: 'injected' | 'walletconnect' | 'paired-base' };
 
 interface WindowWithEth extends Window {
   ethereum?: InjectedEthereum;
