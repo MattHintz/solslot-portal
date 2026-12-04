@@ -666,7 +666,10 @@ export class GenesisComponent implements OnInit, OnDestroy {
     if (!token) throw new Error('The private administrator invitation is missing.');
     const wallet = await this.connect(kind);
     const prepared = await this.launch.prepareInvitation(token, wallet);
-    const signature = await this.wallet.signLaunchCeremony(prepared.typedData, prepared.ceremonyBinding ?? this.launchBinding());
+    const binding = prepared.ceremonyBinding ?? this.launchBinding();
+    const signature = prepared.typedData.primaryType === 'SolslotMainnetFounderEnrollment'
+      ? await this.wallet.signLaunchCeremony(prepared.typedData, binding, prepared.slot)
+      : await this.wallet.signLaunchCeremony(prepared.typedData, binding);
     await this.launch.acceptInvitation(token, wallet, signature);
     this.enrollmentToken.set(null);
     const challenge = await this.launch.resumeChallenge(wallet);

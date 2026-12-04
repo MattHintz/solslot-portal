@@ -1,3 +1,4 @@
+import { MAINNET_FOUNDER_TYPE, validateMainnetFounder } from '../utils/mainnet-founder-enrollment';
 import { InjectedEthereum } from './browser-wallets';
 import {FinalLaunchStatus} from './generation-final-launch.service';
 import {validateFinalLaunchSignature} from '../utils/generation-final-launch-review';
@@ -613,7 +614,23 @@ export class EvmWalletService {
    */
   /** Sign only the server-selected, reviewed ceremony envelope. Generic
    * payment/protocol signing keeps its existing configured-chain allowlist. */
-  async signLaunchCeremony(typedData: Eip712TypedData, binding: LaunchCeremonyBinding): Promise<string> {
+  async signLaunchCeremony(typedData: Eip712TypedData, binding: LaunchCeremonyBinding, invitationSlot?: number): Promise<string> {
+    if (environment.chiaNetwork === 'mainnet' || typedData.primaryType === MAINNET_FOUNDER_TYPE) {
+      const generation=deploymentGeneration(), address=this.address(), provider=this.eip1193;
+      const check=()=>{
+        if (!provider || !address || !invitationSlot || !binding || provider!==this.eip1193 ||
+            address!==this.address() || generation!==deploymentGeneration() ||
+            binding.generationId!==generation || binding.ceremonyId!==environment.founderEnrollment.ceremony ||
+            binding.evmChainId!==environment.eip712ChainId)
+          throw new Error('The selected mainnet wallet or ceremony changed.');
+        validateMainnetFounder(typedData,{network:environment.chiaNetwork,generation,
+          ...environment.founderEnrollment,walletChain:environment.eip712ChainId},address,invitationSlot,Math.floor(Date.now()/1000));
+      };
+      check();
+      const signed=await this.signTypedDataOnChain(typedData,environment.eip712ChainId,async()=>check());
+      check();
+      return signed;
+    }
     this.assertLaunchBinding(typedData, binding);
     const generation = deploymentGeneration();
     const provider = this.eip1193, address = this.address();
