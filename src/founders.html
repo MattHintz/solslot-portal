@@ -1,0 +1,26 @@
+<main class="launch-shell"><section class="access-panel"><span class="eyebrow">Solslot · Chia mainnet</span>
+<h1>Founding administrator enrollment</h1>
+@if (error()) {<p role="alert">{{error()}}</p>}
+@if (message()) {<p role="status">{{message()}}</p>}
+@if (!ready()) {<p role="status">{{publicStatus() ? 'Enrollment is closed.' : 'Checking enrollment availability.'}} No wallet action is needed.</p>}
+@else if (!workspace() || enrollmentToken() || ownerToken() || workspace()?.session?.setup) {
+  @if (ownerToken()) {<p>Claim your private owner invitation and choose your daily administrator wallet.</p><label>Your name <input [(ngModel)]="ownerName" autocomplete="name"></label>}
+  @else if (enrollmentToken()) {<p>Your signature enrolls the wallet you choose for your assigned role. No funds move.</p>}
+  @else {<p>Already enrolled? Choose your wallet to sign in. New administrators need their own private invitation.</p>}
+  @for(w of wallets();track w.provider) {<button class="btn btn--primary" [disabled]="!!pending()" (click)="useWallet(w)">{{w.label}}</button>}
+  @empty {<p>Open this page in a browser with your administrator wallet installed.</p>}
+  <p>You choose your SGT receiving vault separately before genesis.</p>
+} @else {
+  <h2>Administrator team</h2><p>{{enrolledCount()}} of 3 enrolled</p>
+  @for(admin of workspace()!.launch.administrators;track admin.slot) {
+    <article class="administrator-row"><strong>{{admin.profile?.displayName || 'Administrator '+admin.slot}}</strong><span>{{admin.enrolled?'Enrolled':'Waiting for enrollment'}}</span>
+    @if(ownerSession() && !admin.enrolled && (admin.slot===2 || admin.slot===3)) {
+      @if(admin.slot===2) {<label>Name <input [(ngModel)]="admin2Name"></label>} @else {<label>Name <input [(ngModel)]="admin3Name"></label>}
+      <button class="btn btn--ghost" [disabled]="!!pending()" (click)="issueInvitation(admin.slot)">Create private invitation</button>
+      @if(invitationLinks()[admin.slot]) {<label>Private invitation <input readonly [value]="invitationLinks()[admin.slot]"></label><button (click)="copyInvitation(admin.slot)">Copy invitation</button>}
+    }</article>
+  }
+  <p>This step records administrator wallets. Genesis and governance distribution require the separate receiving-vault confirmations.</p>
+  <button (click)="refreshStatus()">Check enrollment</button> <button (click)="logout()">Sign out</button>
+}
+</section></main>
