@@ -30,6 +30,8 @@ import {
   LaunchWorkspace,
   PreparedLaunchAction,
   PreparedSignature,
+  TypedAction,
+  ResumeChallenge,
   RailOwnershipApproval,
   RailOwnershipResult,
   ReadinessFinding,
@@ -43,7 +45,7 @@ import { GenerationRecipientsComponent } from '../../../components/admin-workspa
 import { FinalLaunchStatus } from '../../../services/generation-final-launch.service';
 import { deploymentGeneration } from '../../../utils/deployment-generation';
 
-type WalletKind = 'injected' | 'walletconnect';
+type WalletKind = 'injected' | 'walletconnect' | 'chia';
 type PendingDecision =
   | {
       kind: 'action';
@@ -90,7 +92,7 @@ export class GenesisComponent implements OnInit, OnDestroy {
   readonly generationId=deploymentGeneration();
   readonly generationLaunchState=signal<FinalLaunchStatus|null>(null);
   readonly refresh = inject(AdminStatusRefresh);
-  private readonly launch = inject(AdminLaunchService);
+  protected readonly launch = inject(AdminLaunchService);
   private readonly router = inject(Router);
   readonly wallet = inject(EvmWalletService);
 
@@ -260,6 +262,7 @@ export class GenesisComponent implements OnInit, OnDestroy {
       return;
     }
     await this.perform('claim', async () => {
+      const connected = await this.beforeClaimOwner(kind);
       const claimed = await this.launch.claimOwner({
         token,
         displayName: this.ownerName.trim(),
@@ -268,7 +271,7 @@ export class GenesisComponent implements OnInit, OnDestroy {
       });
       this.ownerToken.set(null);
       this.enrollmentToken.set(claimed.ownerEnrollmentToken);
-      await this.connectAndEnroll(kind);
+      await this.connectAndEnroll(kind,connected);
     });
   }
 
@@ -281,17 +284,19 @@ export class GenesisComponent implements OnInit, OnDestroy {
     await this.perform('signin', async () => {
       const wallet = await this.connect(kind);
       const challenge = await this.launch.resumeChallenge(wallet);
-      const signature = await this.wallet.signLaunchAction(challenge.typedData, challenge.ceremonyBinding);
+      const signature = await this.signResume(wallet, challenge);
       await this.launch.resumeLogin(wallet, challenge.nonce, signature);
       await this.reloadWorkspace();
       this.message.set('Administrator wallet verified. Your launch tasks are ready.');
     });
   }
 
+  protected async disconnectAdminWallet():Promise<void>{await this.wallet.disconnect();}
+
   async logout(): Promise<void> {
     await this.perform('logout', async () => {
       await this.launch.logout();
-      await this.wallet.disconnect();
+      await this.disconnectAdminWallet();
       this.workspace.set(null);
       this.stopProgressPolling();
       this.stopRehearsalPolling();
@@ -662,25 +667,36 @@ export class GenesisComponent implements OnInit, OnDestroy {
     return decision.receipt;
   }
 
-  private async connectAndEnroll(kind: WalletKind): Promise<void> {
+  protected async beforeClaimOwner(_kind: WalletKind): Promise<string|undefined> { return undefined; }
+
+  private async connectAndEnroll(kind: WalletKind, connected?: string): Promise<void> {
     const token = this.enrollmentToken();
     if (!token) throw new Error('The private administrator invitation is missing.');
-    const wallet = await this.connect(kind);
+    const wallet = connected ?? await this.connect(kind);
     const prepared = await this.launch.prepareInvitation(token, wallet);
-    const binding = prepared.ceremonyBinding ?? this.launchBinding();
-    const signature = prepared.typedData.primaryType === 'SolslotMainnetFounderEnrollment'
-      ? await this.wallet.signLaunchCeremony(prepared.typedData, binding, prepared.slot)
-      : await this.wallet.signLaunchCeremony(prepared.typedData, binding);
+    const signature = await this.signEnrollment(wallet, prepared);
     await this.launch.acceptInvitation(token, wallet, signature);
     this.enrollmentToken.set(null);
     const challenge = await this.launch.resumeChallenge(wallet);
-    const resumeSignature = await this.wallet.signLaunchAction(challenge.typedData, challenge.ceremonyBinding);
+    const resumeSignature = await this.signResume(wallet, challenge);
     await this.launch.resumeLogin(wallet, challenge.nonce, resumeSignature);
     await this.reloadWorkspace();
     this.message.set('Enrollment complete. This wallet is now mapped to its administrator role.');
   }
 
+  protected async signEnrollment(_wallet: string, prepared: TypedAction): Promise<string> {
+    const binding = prepared.ceremonyBinding ?? this.launchBinding();
+    return prepared.typedData.primaryType === 'SolslotMainnetFounderEnrollment'
+      ? await this.wallet.signLaunchCeremony(prepared.typedData, binding, prepared.slot)
+      : await this.wallet.signLaunchCeremony(prepared.typedData, binding);
+  }
+
+  protected async signResume(_wallet: string, challenge: ResumeChallenge): Promise<string> {
+    return this.wallet.signLaunchAction(challenge.typedData, challenge.ceremonyBinding);
+  }
+
   protected async connect(kind: WalletKind): Promise<string> {
+    if (kind === 'chia') throw new Error('Open the mainnet founder desk for Chia administrator enrollment.');
     return kind === 'injected'
       ? this.wallet.connectInjected()
       : this.wallet.connectWalletConnect({ resetSession: true });

@@ -1,5 +1,23 @@
-<main class="launch-shell"><section class="access-panel"><span class="eyebrow">Solslot · Chia mainnet</span>
-<h1>Founding administrator enrollment</h1>
+<header class="desk-nav"><strong>Sols Lot</strong><nav aria-label="Administrator sections"><a href="#" [attr.aria-current]="!isOperational()?'page':null">Founder enrollment</a><a href="#approvals" [attr.aria-current]="isOperational()?'page':null">Administrator approvals</a></nav></header>
+<main class="launch-shell"><section class="access-panel">
+@if(native.stage()) {<p role="status" aria-live="polite">{{native.stage()}}</p>}
+@if(native.pairing();as link) {<section class="pair-box" aria-label="Pair your Chia wallet">
+  @if(native.qr();as qr){<img [src]="qr" alt="Private WalletConnect code for your Chia wallet" width="220" height="220">}
+  <label>Private pairing link
+  <input readonly [value]="link" autocomplete="off" spellcheck="false"></label>
+  <button type="button" (click)="copyPairing()">Copy private pairing link</button>
+  <p>In Sage, open Settings → General → WalletConnect. In Chia Blockchain, open WalletConnect. Paste the link there and check the Solslot name before connecting.</p>
+  <button type="button" (click)="native.reset()">Cancel pairing</button></section>}
+
+@if(remote.status()) {<p role="status" aria-live="polite">{{remote.status()}}</p>}
+@if(remote.uri();as uri){<section class="pair-box" aria-label="Pair your Base wallet">
+  @if(remote.qr();as qr){<img [src]="qr" alt="Private WalletConnect code for your Base wallet" width="220" height="220">}
+  <label>Private Base pairing link <input readonly [value]="uri" autocomplete="off" spellcheck="false"></label>
+  <p>Open WalletConnect in your wallet. Scan or paste the link there and check the Solslot name. Keep the link private.</p>
+  <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
+
+@if(isOperational()){<solslot-confirmed-approvals/>} @else {
+<span class="eyebrow">Solslot · Chia mainnet</span><h1>Founding administrator enrollment</h1>
 @if (error()) {<p role="alert">{{error()}}</p>}
 @if (message()) {<p role="status">{{message()}}</p>}
 @if (!ready()) {<p role="status">{{publicStatus() ? 'Enrollment is closed.' : 'Checking enrollment availability.'}} No wallet action is needed.</p>}
@@ -7,8 +25,16 @@
   @if (ownerToken()) {<p>Claim your private owner invitation and choose your daily administrator wallet.</p><label>Your name <input [(ngModel)]="ownerName" autocomplete="name"></label>}
   @else if (enrollmentToken()) {<p>Your signature enrolls the wallet you choose for your assigned role. No funds move.</p>}
   @else {<p>Already enrolled? Choose your wallet to sign in. New administrators need their own private invitation.</p>}
-  @for(w of wallets();track w.provider) {<button class="btn btn--primary" [disabled]="!!pending()" (click)="useWallet(w)">{{w.label}}</button>}
-  @empty {<p>Open this page in a browser with your administrator wallet installed.</p>}
+  <h2>Chia wallet</h2><p>Use your Chia mainnet wallet. You can enroll, sign in and confirm your receiving vault without a Base account or gas.</p>
+  <div class="wallet-actions"><button type="button" class="btn btn--primary" [disabled]="!!pending()" (click)="useChia('sage')">Connect Sage</button>
+  <button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="useChia('reference')">Connect Chia Blockchain</button></div>
+  <details><summary>Chia Blockchain address changed?</summary><label>Previously enrolled mainnet address
+    <input [(ngModel)]="referenceAddress" autocomplete="off" spellcheck="false" placeholder="xch1…"></label>
+    <p>Use the address you enrolled with. Chia Blockchain will ask you to prove you control it. Sage uses a fixed wallet key and needs no address entry. After genesis, a Chia administrator needs a wallet that can sign the actual Chia identity transaction. This desk supports that step with Sage.</p></details>
+  <h2>Base wallet</h2><p>Connect your mobile or hardware wallet through a compatible wallet app, or choose a browser wallet. Review the message on your device. If it only displays a hash or asks for blind signing, decline.</p>
+  <button type="button" class="btn btn--primary" [disabled]="!!pending()" (click)="useBaseRemote()">Connect with WalletConnect on Base</button>
+  <div class="wallet-actions">@for(w of wallets();track w.provider) {<button class="btn btn--primary" [disabled]="!!pending()" (click)="useWallet(w)">{{w.label}}</button>}
+  @empty {<p>No Base browser wallet detected. WalletConnect works without an extension.</p>}</div>
   <p>You choose your SGT receiving vault separately before genesis.</p>
 } @else {
   <h2>Administrator team</h2><p>{{enrolledCount()}} of 3 enrolled</p>
@@ -21,6 +47,24 @@
     }</article>
   }
   <p>This step records administrator wallets. Genesis and governance distribution require the separate receiving-vault confirmations.</p>
+  <section aria-labelledby="founding-sgt"><h2 id="founding-sgt">Your founding SGT</h2>
+    <p>Review where your 10,000 SGT would go. This confirms the destination for later issuance.</p>
+    <button type="button" [disabled]="allocationBusy() || !!pending()" (click)="reviewAllocation()">Review my receiving vault</button>
+    @if(receive()?.status==='awaiting_reviewed_destinations') {<p role="status">Your receiving vault has not been selected yet. There is nothing to sign.</p>}
+    @if(receipt();as r) {
+      <p>Administrator {{r.administratorSlot}} · 10,000 SGT · Chia mainnet</p>
+      <p>Receiving vault <code style="overflow-wrap:anywhere">{{r.receivingVault}}</code></p>
+      <details><summary>All destinations in this allocation</summary>
+        @for(row of r.allocation.recipients;track row.slot){<p>Seat {{row.slot}} · {{row.amountSGT}} SGT · <code style="overflow-wrap:anywhere">{{row.receivingVault}}</code></p>}
+        <p>Reserve · {{r.allocation.reserve.amountSGT}} SGT · <code style="overflow-wrap:anywhere">{{r.allocation.reserve.recipientPuzzle}}</code></p>
+        <p>Total · {{r.allocation.totalSGT}} SGT</p><p>Allocation record <code style="overflow-wrap:anywhere">{{r.preparationManifest}}</code></p></details>
+      @if(r.acknowledgedAt) {<p role="status">Your confirmation is recorded. {{r.acknowledgedCount}} of 3 founders confirmed their destinations.</p>}
+      @else if(nativeSession()){
+        <button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('sage')">Confirm destination with Sage</button>
+        <button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('reference')">Confirm destination with Chia Blockchain</button>
+       } @else { <button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('walletconnect')">Confirm destination with Base WalletConnect</button> @for(w of wallets();track w.provider){<button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('base', w)">Confirm destination with {{w.label}}</button>} }
+    }
+  </section>
   <button (click)="refreshStatus()">Check enrollment</button> <button (click)="logout()">Sign out</button>
 }
-</section></main>
+}</section></main>

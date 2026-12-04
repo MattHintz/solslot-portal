@@ -1,3 +1,5 @@
+import type { FounderAllocation, PreparedFounderAllocation } from './admin-launch.service';
+import { expectedBaseRecipient } from '../utils/founder-allocation-review';
 import { MAINNET_FOUNDER_TYPE, validateMainnetFounder } from '../utils/mainnet-founder-enrollment';
 import { InjectedEthereum } from './browser-wallets';
 import {FinalLaunchStatus} from './generation-final-launch.service';
@@ -137,6 +139,15 @@ export class EvmWalletService {
     this.bindInjectedEvents(eth);
     return address;
   }
+
+  /** A v4-only session with a single Base account, negotiated by the administrator desk. */
+  async connectMainnetPairedProvider(eth:InjectedEthereum):Promise<string>{
+    if(!eth || environment.chiaNetwork!=='mainnet'||environment.eip712ChainId!==8453)throw new Error('Base mainnet connection required.');
+    const address=await this.connectInjected(eth);
+    if(this.eip1193!==eth || (await eth.request({method:'eth_chainId'}))!=='0x2105')throw new Error('The selected Base wallet changed.');
+    this._state.set({kind:'connected',address,connection:'paired-base'});return address;
+  }
+  forgetAdminProvider(){this.handleDisconnect();}
 
   /**
    * Connect via WalletConnect v2.  Opens the WC QR modal in desktop browsers.
@@ -567,7 +578,7 @@ export class EvmWalletService {
       { name: 'coin_id', type: 'bytes32' },
       { name: 'delegated_puzzle_hash', type: 'bytes32' },
     ];
-    const expectedSalt = `0x${TESTNET11_GENESIS_CHALLENGE_HEX}`;
+    const expectedSalt = environment.chiaNetwork==='mainnet' && environment.eip712ChainId===8453 ? '0xccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb' : `0x${TESTNET11_GENESIS_CHALLENGE_HEX}`;
     if (
       typedData.primaryType !== 'ChiaCoinSpend' ||
       typedData.domain.name !== 'Chia Coin Spend' ||
@@ -699,6 +710,20 @@ export class EvmWalletService {
     if(provider!==this.eip1193 || address!==this.address() || generation!==deploymentGeneration())
       throw new Error('The wallet changed. Review the exact generation launch again.');
     return signature;
+  }
+
+  async signFounderAllocation(data:Eip712TypedData,a:FounderAllocation,p:PreparedFounderAllocation):Promise<string>{
+    const provider=this.eip1193, addr=this.address(), generation=deploymentGeneration();
+    const verify=()=>{
+      if(!provider||provider!==this.eip1193||!addr||addr!==this.address()||a.enrolledWallet!==addr.toLowerCase()||
+         environment.chiaNetwork!=='mainnet'||generation!==a.generationId||generation!==environment.founderEnrollment.ceremony||
+         a.releaseHash!==environment.founderEnrollment.release)throw new Error('Your founder wallet or the mainnet release changed.');
+      const wanted=expectedBaseRecipient(a,p,data.message?.['identityAuthority']);
+      const stable=(v:unknown):string=>Array.isArray(v)?'['+v.map(stable).join(',')+']':v&&typeof v==='object'
+        ?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable((v as Record<string,unknown>)[k])).join(',')+'}':JSON.stringify(v);
+      if(stable(data)!==stable(wanted))throw new Error('This wallet request differs from the allocation you reviewed.');
+    };
+    verify();const sig=await this.signTypedDataOnChain(data,environment.eip712ChainId,async()=>verify());verify();return sig;
   }
 
   async signRecipientAcknowledgement(typedData: Eip712TypedData, review: RecipientConsentReview): Promise<string> {
@@ -1199,7 +1224,7 @@ export class EvmWalletService {
 
 export type EvmState =
   | { kind: 'disconnected' }
-  | { kind: 'connected'; address: string; connection: 'injected' | 'walletconnect' };
+  | { kind: 'connected'; address: string; connection: 'injected' | 'walletconnect' | 'paired-base' };
 
 interface WindowWithEth extends Window {
   ethereum?: InjectedEthereum;

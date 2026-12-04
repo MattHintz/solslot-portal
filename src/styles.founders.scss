@@ -5,3 +5,17 @@ h1,h2,p { overflow-wrap: anywhere; }
 label { display: grid; gap: .35rem; margin-block: .8rem; }
 input,button { font: inherit; max-width: 100%; }
 button:focus-visible,input:focus-visible { outline: 3px solid #89e3b1; outline-offset: 2px; }
+solslot-founders h1{margin:.35rem 0 .8rem;font-size:clamp(1.8rem,5vw,3rem);line-height:1.12;letter-spacing:-.035em}
+solslot-founders h2{margin:1.6rem 0 .45rem;font-size:1.2rem;line-height:1.25}
+solslot-founders p{margin:.6rem 0 1rem;max-width:70ch}
+solslot-founders .eyebrow{font-size:.75rem;color:#b5d6bb;letter-spacing:.09em;text-transform:uppercase}
+solslot-founders input{display:block;width:100%;max-width:40rem;min-height:44px;border:1px solid #597662;border-radius:.45rem;background:#071a12;color:#fff;padding:.5rem .75rem}
+solslot-founders button{min-height:44px;padding:.55rem 1rem;border:1px solid #78b18b;border-radius:.5rem;background:#183d2c;color:#effaf3;font-weight:600;cursor:pointer}
+solslot-founders .btn--primary{background:#b1ebbe;color:#092216}
+solslot-founders button:disabled{opacity:.65;cursor:wait}
+solslot-founders .wallet-actions{display:flex;gap:.65rem;flex-wrap:wrap;margin:.8rem 0}
+solslot-founders details{margin:1rem 0}solslot-founders summary{min-height:44px;padding:.6rem 0;cursor:pointer;color:#bcdfc4}
+solslot-founders a:focus-visible,solslot-founders summary:focus-visible{outline:3px solid #89e3b1;outline-offset:2px}
+solslot-founders pre{white-space:pre-wrap;overflow-wrap:anywhere}
+solslot-founders [role=alert]{border-left:3px solid #f0a976;padding:.65rem .9rem;background:#35271f}
+@media(max-width:460px){solslot-founders .wallet-actions{display:grid}}
