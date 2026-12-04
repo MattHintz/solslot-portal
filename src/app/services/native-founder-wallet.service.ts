@@ -1,0 +1,186 @@
+import { Injectable, signal } from '@angular/core';
+import { concat, getBytes, hexlify, sha256, toUtf8Bytes } from 'ethers';
+import {AugSchemeMPL,JacobianPoint} from 'chia-bls';
+import type SignClient from '@walletconnect/sign-client';
+import { environment } from '../../environments/environment';
+
+export type NativeWalletApp = 'sage' | 'reference';
+export type FounderPurpose = 'enroll' | 'founder-sign-in' | 'receive-founding-sgt' | 'admin-sign-in';
+export interface NativeMessage {
+  signerType: 'chia_bls'; wallet: string; message: string; messageHex: string; typedData: null;
+}
+export interface FounderMessageScope {
+  wallet:string; generation:string; release:string; purpose:FounderPurpose;
+  slot?:number; nonce?:string; expiresAt?:number; preparation?:string;
+  allocation?: {preparationManifest:string; administratorSlot:number; receivingVault:string; recipientPuzzle:string; amountSGT:number};
+}
+export const mainnetDigest=(v:unknown):v is string=>typeof v==='string' && /^0x[0-9a-f]{64}$/.test(v) && !/^0x0+$/.test(v);
+export const nativeWalletId=(v:unknown):v is `chia_bls:0x${string}`=>typeof v==='string' && /^chia_bls:0x[0-9a-f]{96}$/.test(v);
+const abort=():never=>{throw new Error('This request no longer matches your mainnet review. Reopen it before signing.');};
+const canonical=(v:unknown):string=>Array.isArray(v)?'['+v.map(canonical).join(',')+']':v && typeof v==='object'
+  ? '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical((v as Record<string,unknown>)[k])).join(',')+'}':JSON.stringify(v);
+const sameKeys=(v:object, fields:string[])=>JSON.stringify(Object.keys(v).sort())===JSON.stringify(fields.sort());
+
+/** Compare the actual UTF-8 wallet payload to the action the holder opened. */
+export function reviewedFounderMessage(value:unknown, scope:FounderMessageScope, now=Math.floor(Date.now()/1000)):NativeMessage {
+  const v=value as NativeMessage;
+  if (!v || v.signerType!=='chia_bls' || v.typedData!==null || !nativeWalletId(scope.wallet) || v.wallet!==scope.wallet ||
+      !mainnetDigest(scope.generation) || !mainnetDigest(scope.release) || typeof v.message!=='string' || v.message.length>4096 ||
+      hexlify(toUtf8Bytes(v.message))!==v.messageHex) return abort();
+  const [header,text,...extra]=v.message.split('\n');
+  if(extra.length || header!=='Solslot administrator | Chia mainnet | '+scope.purpose) return abort();
+  const b=JSON.parse(text);
+  if (!b || canonical(b)!==text || !sameKeys(b,['protocol','schema','purpose','origin','network','slot','generation','commitment','signer','details']) ||
+      b.protocol!=='Solslot' || b.schema!==1 || b.purpose!==scope.purpose || b.origin!=='https://solslot.com' || b.network!=='mainnet' ||
+      ![1,2,3].includes(b.slot) || (scope.slot!==undefined && b.slot!==scope.slot) || b.generation!==scope.generation ||
+      b.signer!==scope.wallet || !b.details || typeof b.details!=='object') return abort();
+  const d=b.details;
+  if (scope.purpose==='receive-founding-sgt') {
+    const a=scope.allocation;
+    if (!a || !sameKeys(d,['preparationManifest','network','administratorSlot','identityAuthority','recipientVault','recipientPuzzle','amount']) ||
+      !mainnetDigest(a.preparationManifest) || !mainnetDigest(a.receivingVault) || !mainnetDigest(a.recipientPuzzle) ||
+      !mainnetDigest(d.identityAuthority) || d.identityAuthority===a.receivingVault || b.commitment!==a.preparationManifest || d.preparationManifest!==a.preparationManifest ||
+      d.network!=='mainnet'|| d.administratorSlot!==a.administratorSlot || b.slot!==a.administratorSlot ||
+      d.recipientVault!==a.receivingVault || d.recipientPuzzle!==a.recipientPuzzle || d.amount!==10000 || a.amountSGT!==10000) return abort();
+  } else if(scope.purpose==='admin-sign-in'){
+    if(!sameKeys(d,['preparationManifest','nonce','issuedAt','expiresAt']) || !mainnetDigest(scope.preparation) || d.preparationManifest!==scope.preparation ||
+      !mainnetDigest(d.nonce)|| d.nonce!==scope.nonce || b.commitment!==scope.release || !Number.isSafeInteger(d.issuedAt) || d.issuedAt>now+15 ||
+      !Number.isSafeInteger(d.expiresAt) || d.expiresAt!==scope.expiresAt || d.expiresAt<=now || d.expiresAt<=d.issuedAt || d.expiresAt-d.issuedAt>600)return abort();
+  } else if (!sameKeys(d,scope.purpose==='enroll'?['ceremony','nonce','expiresAt','release']:['ceremony','nonce','expiresAt']) ||
+    (scope.purpose==='enroll' && (typeof d.release!=='string' || !/^[a-zA-Z0-9_.-]{1,160}$/.test(d.release))) ||
+    b.commitment!==scope.release || d.ceremony!==scope.generation || !mainnetDigest(d.nonce) || (scope.nonce && d.nonce!==scope.nonce) ||
+    !Number.isSafeInteger(d.expiresAt) || d.expiresAt!==scope.expiresAt || d.expiresAt<=now) return abort();
+  return v;
+}
+
+const CHAIN='chia:mainnet';
+const signMethod=(app:NativeWalletApp)=>app==='sage'?'chip0002_signMessage':'chia_signMessageByAddress';
+const addressMethod=(app:NativeWalletApp)=>app==='sage'?'chip0002_getPublicKeys':'chia_getCurrentAddress';
+const addrOk=(a:unknown):a is string=>typeof a==='string' && /^xch1[02-9ac-hj-np-z]{58}$/.test(a);
+type WsSession=Awaited<ReturnType<Awaited<ReturnType<SignClient['connect']>>['approval']>>;
+export async function verifyChipMessage(publicKey:string,messageHex:string,signature:string) {
+  if(!/^0x[0-9a-f]{96}$/.test(publicKey)||!/^0x[0-9a-f]{192}$/.test(signature)) return abort();
+  const digest=sha256(concat(['0x02',sha256(concat(['0x01',toUtf8Bytes('Chia Signed Message')])),sha256(concat(['0x01',messageHex]))]));
+  return verifyBls(publicKey,digest,signature);
+}
+export function verifyBls(publicKey:string,digest:string,signature:string) {
+  if(!/^0x[0-9a-f]{96}$/.test(publicKey)||!/^0x[0-9a-f]{192}$/.test(signature))return abort();
+  const pk=JacobianPoint.fromBytesG1(getBytes(publicKey)), sig=JacobianPoint.fromBytesG2(getBytes(signature));
+  if(pk.isInfinity || sig.isInfinity || !pk.isValid() || !sig.isValid() || !AugSchemeMPL.verify(pk,getBytes(digest),sig))
+    throw new Error('The Chia signature did not verify for the selected wallet and message.');
+}
+const timed=async <T>(p:Promise<T>,ms:number):Promise<T>=>{
+  let id:ReturnType<typeof setTimeout>|undefined;
+  try{return await Promise.race([p,new Promise<never>((_,reject)=>{id=setTimeout(()=>reject(new Error('The wallet request expired. Close the old wallet prompt and retry.')),ms);})]);}
+  finally{clearTimeout(id);}
+};
+const hex=(s:unknown)=>typeof s==='string'?'0x'+s.replace(/^0x/i,'').toLowerCase():'';
+
+@Injectable({providedIn:'root'})
+export class NativeFounderWallet {
+  readonly pairing=signal<string|null>(null);
+  readonly stage=signal('');
+  private client?:SignClient; private clientInit?:Promise<SignClient>;
+  private session?:WsSession; private app?:NativeWalletApp; private revision=0; private binding=''; private address=''; private key=''; private pinnedAddress='';
+  private async transport():Promise<SignClient> {
+    if(!this.clientInit) this.clientInit=(async()=>{
+      const {default:Client}=await import('@walletconnect/sign-client');
+      return this.client=await Client.init({projectId:environment.walletConnectProjectId,metadata:{
+        name:'Solslot administrator',description:'Chia mainnet founder desk',url:'https://solslot.com',
+        icons:['https://solslot.com/favicon.ico']}});
+    })().catch(e=>{this.clientInit=undefined;throw e;});
+    return this.clientInit;
+  }
+  private guard(revision:number) {
+    if(revision!==this.revision || !this.client || !this.session || !this.app) return abort();
+    const current=this.client.session.get(this.session.topic);
+    const ns=current.namespaces['chia'];
+    if(current.expiry<=Date.now()/1000 || !ns || JSON.stringify(current.namespaces)!==this.binding ||
+      ns.accounts.length!==1 || !/^chia:mainnet:[^:]+$/.test(ns.accounts[0]) ||
+      ![signMethod(this.app),addressMethod(this.app)].every(m=>ns.methods.includes(m))) return abort();
+    return current;
+  }
+  private async rpc(rev:number,method:string,params:Record<string,unknown>,ms=90_000):Promise<any> {
+    const s=this.guard(rev);
+    const result=await timed(this.client!.request({topic:s.topic,chainId:CHAIN,request:{method,params}}),ms);
+    this.guard(rev);return result;
+  }
+  private async currentAddress(rev:number):Promise<string>{
+    if(this.app==='sage') {
+      // Fixed unhardened derivation 0 survives receive-address rotation in Sage.
+      const r=await this.rpc(rev,'chip0002_getPublicKeys',{offset:0,limit:1,hardened:false},15_000);
+      const keys=Array.isArray(r)?r:r?.data??r?.publicKeys;
+      const k=Array.isArray(keys)&&keys.length===1?hex(keys[0]):'';
+      if(!nativeWalletId('chia_bls:'+k))return abort();
+      return k;
+    }
+    if(this.pinnedAddress){this.guard(rev);return this.pinnedAddress;}
+    const r=await this.rpc(rev,'chia_getCurrentAddress',{walletId:1},15_000);
+    const a=r?.data?.address??r?.address??r?.data??r;
+    if(!addrOk(a)) throw new Error('Select a Chia mainnet wallet, then pair again.');
+    return a;
+  }
+  get referenceAddress(){return this.app==='reference'?this.address:'';}
+  private async signed(rev:number,msg:string,address:string) {
+    const sage=this.app==='sage';
+    const r=await this.rpc(rev,signMethod(this.app!),sage?{message:msg,publicKey:address}:{message:msg.slice(2),address,is_hex:true});
+    const p=r?.data??r, key=sage?address:hex(p?.pubkey??p?.publicKey??p?.public_key),sig=hex(typeof p==='string'?p:p?.signature);
+    await verifyChipMessage(key,msg,sig);
+    if(await this.currentAddress(rev)!==address) return abort();
+    return {key,sig};
+  }
+  async connect(app:NativeWalletApp,referenceAddress='',spends=false):Promise<string>{
+    if (environment.chiaNetwork!=='mainnet' || !environment.walletConnectProjectId) throw new Error('Mainnet wallet pairing is unavailable.');
+    if(referenceAddress && (app!=='reference' || !addrOk(referenceAddress)))throw new Error('Enter the original Chia mainnet address for this administrator.');
+    if(this.app===app && this.key && this.pinnedAddress===referenceAddress && (!spends || this.session?.namespaces['chia']?.methods.includes('chip0002_signCoinSpends'))){const revision=this.revision;
+      try{if(await this.currentAddress(revision)===this.address)return 'chia_bls:'+this.key;}catch{}
+    }
+    this.reset(); const rev=this.revision; this.app=app;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
+    try{
+      const client=await timed(this.transport(),15_000);if(rev!==this.revision)return abort();
+      const methods=[addressMethod(app),signMethod(app),...(spends?['chip0002_signCoinSpends']:[])];
+      const {uri,approval}=await timed(client.connect({requiredNamespaces:{chia:{chains:[CHAIN],methods,events:[]}}}),15_000);
+      if(rev!==this.revision)return abort();
+      if(!uri?.startsWith('wc:'))throw new Error('The wallet relay did not return a new pairing link. Try again.');
+      this.pairing.set(uri);this.stage.set('Approve the connection in your Chia wallet.');
+      const session=await timed(approval().then(s=>{if(rev!==this.revision){void client.disconnect({topic:s.topic,reason:{code:6000,message:'Pairing expired'}}).catch(()=>{});return abort();}return s;}),120_000);
+      if(rev!==this.revision){void client.disconnect({topic:session.topic,reason:{code:6000,message:'Pairing cancelled'}}).catch(()=>{});return abort();}
+      this.session=session;this.binding=JSON.stringify(session.namespaces);this.guard(rev);this.pairing.set(null);
+      this.address=await this.currentAddress(rev);
+      if(app==='sage'){this.key=this.address;this.stage.set('Review the administrator message in Sage.');return 'chia_bls:'+this.key;}
+      this.stage.set('Sign the address check, then the administrator message. Both cost zero XCH.');
+      // A fresh local challenge discovers the derived key that signs for this address, never the master fingerprint.
+      const salt=hexlify(crypto.getRandomValues(new Uint8Array(32)));
+      const msg=hexlify(toUtf8Bytes('Solslot Chia mainnet administrator address check\n'+this.address+'\n'+salt+'\nThis message identifies this wallet only.'));
+      const {key}=await this.signed(rev,msg,this.address);this.key=key;this.stage.set('Review the administrator message in your wallet.');
+      return 'chia_bls:'+key;
+    }catch(e){if(rev===this.revision)this.reset();throw e;}
+  }
+  async sign(message:unknown,scope:FounderMessageScope):Promise<string>{
+    const rev=this.revision, address=this.address;
+    if(scope.wallet!=='chia_bls:'+this.key || !this.key || await this.currentAddress(rev)!==address)return abort();
+    const m=reviewedFounderMessage(message,scope);this.stage.set('Review the administrator message in your Chia wallet.');
+    try {const {key,sig}=await this.signed(rev,m.messageHex,address);
+      if(key!==this.key || reviewedFounderMessage(message,scope).messageHex!==m.messageHex)return abort();
+      return sig;
+    }finally{this.stage.set('');}
+  }
+  async signIdentitySpend(wallet:string, spend:import('../utils/mainnet-identity-spend').VerifiedIdentitySpend):Promise<string> {
+    const rev=this.revision;
+    if(this.app!=='sage' || !this.guard(rev).namespaces['chia'].methods.includes('chip0002_signCoinSpends') ||
+      wallet!=='chia_bls:'+spend.publicKey || wallet!=='chia_bls:'+this.key || await this.currentAddress(rev)!==this.address)return abort();
+    this.stage.set('Review Sign Transaction in Sage. Only your administrator identity is being spent.');
+    try{
+      const result=await this.rpc(rev,'chip0002_signCoinSpends',{coinSpends:[spend.coinSpend],partialSign:false});
+      const sig=hex(result?.data??result);
+      verifyBls(spend.publicKey,spend.signingMessage,sig);
+      if(await this.currentAddress(rev)!==this.address)return abort();
+      return sig;
+    }finally{this.stage.set('');}
+  }
+  reset():void {
+    ++this.revision; const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
+    this.pairing.set(null);this.stage.set('');
+    if(old&&this.client)void this.client.disconnect({topic:old.topic,reason:{code:6000,message:'Closed founder desk connection'}}).catch(()=>{});
+  }
+}

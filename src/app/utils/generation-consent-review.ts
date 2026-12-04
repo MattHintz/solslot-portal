@@ -39,8 +39,15 @@ export function canonicalConsent(value:any):string {
 
 /** Validation is independent of the server's proposed delegated hash. */
 export function validateGenerationConsent(source:GenerationConsentReview):GenerationConsentReview {
-  const r=snapshotGenerationReview(source),gen=deploymentGeneration();
-  check(gen && r.generationId===gen && r.network==='testnet11' && hash(r.packageId) && hash(r.requestDigest) &&
+  return validateSelectedConsent(source);
+}
+export interface ConfirmedAdminPins {
+  generation:string; anchor:string; preparation:string; source:string; authority:string; identities:string[]; daily:string[];
+}
+export const MAINNET_AD='0xccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb';
+export function validateSelectedConsent(source:GenerationConsentReview,main?:ConfirmedAdminPins):GenerationConsentReview {
+  const r=snapshotGenerationReview(source),gen=main?main.generation:deploymentGeneration();
+  check(gen && r.generationId===gen && (r.network as string)===(main?'mainnet':'testnet11') && hash(r.packageId) && hash(r.requestDigest) &&
     ['PUBLICATION_APPROVAL','PAUSE_NEW_OPERATIONS'].includes(r.kind) &&
     ['AWAITING_APPROVALS','READY','EXPIRED'].includes(r.stage) && [1,2].includes(r.coadministratorSlot) &&
     uint(r.createdAt) && r.createdAt>0 && r.expiresAt===r.createdAt+86400 && uint(r.authorityVersion) && r.authorityVersion>0 &&
@@ -53,7 +60,8 @@ export function validateGenerationConsent(source:GenerationConsentReview):Genera
     req.kind===r.kind && req.requestKey===r.requestKey && req.coadministratorSlot===r.coadministratorSlot &&
     String(req.feeCapMojos)===r.feeCapMojos && canonicalConsent(req.expectedInputs)===canonicalConsent(r.expectedInputs) &&
     (req.scope??null)===r.scope && (r.kind==='PUBLICATION_APPROVAL'?req.proposalKind===r.proposal?.kind:!req.proposalKind));
-  const frozen=environment.solslotProtocol;
+  const frozen=main?{adminAuthorityV3LauncherId:main.authority,adminAuthorityV3IdentityLauncherIds:main.identities}:environment.solslotProtocol;
+  if(main)check([main.source,main.preparation,main.anchor].every(hash) && r.sourceManifestHash===main.source && main.daily.length===3 && new Set(main.daily).size===3);
   check(hash(frozen.adminAuthorityV3LauncherId) && r.authorityLauncherId===frozen.adminAuthorityV3LauncherId &&
     frozen.adminAuthorityV3IdentityLauncherIds.length===3 && r.identityLauncherIds.length===3 &&
     r.identityLauncherIds.every((v,i)=>v===frozen.adminAuthorityV3IdentityLauncherIds[i] && hash(v)) &&
@@ -71,6 +79,7 @@ export function validateGenerationConsent(source:GenerationConsentReview):Genera
       hash(r.proposalId) && hash(r.billHash) && r.proposal && r.proposal.billHash===r.billHash);
     const p=r.proposal!;
     check(['UPGRADE','PARAMETERS','STATUTES','REOPEN','MINT_TEST_ONLY','FUND_REDEMPTION'].includes(p.kind));
+    if(main)check(p.kind!=='MINT_TEST_ONLY');
     const bill=reconstructGovernedBill(p);
     if(p.kind==='UPGRADE'){
       check(canonicalConsent(p.upgrade)===canonicalConsent(req.upgrade));
@@ -96,8 +105,10 @@ export function validateGenerationConsent(source:GenerationConsentReview):Genera
     }else{
       check(p.kind==='REOPEN' && p.pauseEpoch===r.pauseEpoch && p.scope===r.scope && uint(r.scope) && r.scope>0 && r.scope<32);
     }
-    check(bill.hash===r.billHash && list([t('HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.governanceNonce),bill,
-      list([a(r.holdingsRoot),n(r.eligibleSupply),n(r.eligibleTotal)])]).hash===r.proposalId);
+    const duration=(r as GenerationConsentReview & {votingSeconds?:number}).votingSeconds;
+    if(main)check(uint(duration) && duration>=259200 && duration<=2592000 && duration===((req as typeof req & {votingSeconds?:number}).votingSeconds??259200));
+    check(bill.hash===r.billHash && list([t(main?'HOLDER_PROPOSAL_V2':'HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.governanceNonce),bill,
+      list([a(r.holdingsRoot),n(r.eligibleSupply),n(r.eligibleTotal)]),...(main?[n(duration!)]:[])]).hash===r.proposalId);
     subject=a(r.proposalId!);
   }else{
     check(r.issuedAt===0 && r.proposal===null && r.proposalId===null && r.billHash===null && r.requiredVotes===null &&
@@ -111,11 +122,18 @@ export function validateGenerationConsent(source:GenerationConsentReview):Genera
     r.challenges[1].slot===r.coadministratorSlot);
   for(const c of r.challenges){
     const i=c.slot,coin=r.identityCoins[i];
-    check(/^0x0[23][0-9a-f]{64}$/.test(c.publicKey) && hash(c.coinId) && hash(c.digest) &&
+    const native=main && (c as any).signerType==='chia_bls';
+    if(main)check(c.publicKey===main.daily[i]);
+    check((native?/^0x[0-9a-f]{96}$/.test(c.publicKey):/^0x0[23][0-9a-f]{64}$/.test(c.publicKey) && hash(c.digest)) && hash(c.coinId) &&
       c.coinId===coinId(coin.parent_coin_info,coin.puzzle_hash,coin.amount));
     const action=curry(IDENTITY_ACTION,[n(2),a(r.identityCustodies[i]),a(r.authorityPuzzleHash),a(delegated),nil(),nil(),a(coin.puzzle_hash),n(coin.amount)]);
     check(c.delegatedPuzzleHash===action);
-    const typed={domain:{name:'Chia Coin Spend',version:'1',salt:'0x'+TESTNET11_GENESIS_CHALLENGE_HEX},primaryType:'ChiaCoinSpend',
+    if(native){
+      check(c.typedData===null && c.digest===null && (c as any).signingMessage===action+c.coinId.slice(2)+MAINNET_AD.slice(2) &&
+        Array.isArray((c as any).coinSpends) && (c as any).coinSpends.length===1 && canonicalConsent((c as any).coinSpends[0].coin)===canonicalConsent(coin));
+      continue;
+    }
+    const typed={domain:{name:'Chia Coin Spend',version:'1',salt:main?MAINNET_AD:'0x'+TESTNET11_GENESIS_CHALLENGE_HEX},primaryType:'ChiaCoinSpend',
       types:{EIP712Domain:[{name:'name',type:'string'},{name:'version',type:'string'},{name:'salt',type:'bytes32'}],
         ChiaCoinSpend:[{name:'coin_id',type:'bytes32'},{name:'delegated_puzzle_hash',type:'bytes32'}]},
       message:{coin_id:c.coinId,delegated_puzzle_hash:action}};

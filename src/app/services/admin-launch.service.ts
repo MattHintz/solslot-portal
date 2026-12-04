@@ -63,6 +63,18 @@ export class AdminLaunchService {
     );
   }
 
+  founderAllocation(): Promise<FounderAllocation> {
+    return firstValueFrom(this.http.get<FounderAllocation>(`${this.base}/recipient-review`, {withCredentials:true}).pipe(timeout(20_000)));
+  }
+
+  prepareFounderAllocation(): Promise<PreparedFounderAllocation> {
+    return this.post('/recipient-review/prepare', {});
+  }
+
+  acknowledgeFounderAllocation(preparationManifest:string, signature:string): Promise<PreparedFounderAllocation> {
+    return this.post('/recipient-review/acknowledge', {preparationManifest, signature});
+  }
+
   issueInvitation(slot: 2 | 3, profile: LaunchProfileInput): Promise<LaunchInvitation> {
     return this.post<LaunchInvitation>(`/invitations/${slot}`, profile);
   }
@@ -520,4 +532,17 @@ export interface LaunchAuditEvent {
   type: string;
   details: unknown;
   createdAt: number;
+}
+
+export interface FounderAllocation {
+  network:string; generationId:string; releaseHash:string; administratorSlot:number; enrolledWallet:string;
+  plannedAllocationSGT:number; totalPlannedSGT:number; plannedReserveSGT:number; status:string;
+  preparationHash?:string; proposedReceivingVault:string|null; proposedRecipientPuzzle?:string; canSubmit:false;
+}
+export interface PreparedFounderAllocation {
+  preparationManifest:string; administratorSlot:number; receivingVault:string; recipientPuzzle:string; amountSGT:number;
+  confirmedHeight:number|null; acknowledgedAt:number|null; allThreeAcknowledged:boolean; acknowledgedCount:number;
+  genesisAuthorized:false; typedData?:Eip712TypedData|null; wallet?:string;
+  allocation:{recipients:{slot:number;receivingVault:string;recipientPuzzle:string;amountSGT:number}[];
+    reserve:{recipientPuzzle:string;amountSGT:number}; totalSGT:number};
 }

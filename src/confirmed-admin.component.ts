@@ -1,0 +1,107 @@
+import {Component,DestroyRef,inject,signal} from '@angular/core';
+import {HttpClient,HttpHeaders} from '@angular/common/http';
+import {firstValueFrom,timeout} from 'rxjs';
+import {computeAddress,getAddress} from 'ethers';
+import {pins} from './environments/founder-build-pins';
+import {environment} from './environments/environment';
+import {NativeFounderWallet,mainnetDigest} from './app/services/native-founder-wallet.service';
+import {ConfirmedAdminPins,canonicalConsent,validateSelectedConsent} from './app/utils/generation-consent-review';
+import {verifyIdentitySpend,NativeIdentityChallenge} from './app/utils/mainnet-identity-spend';
+import {GenerationConsentReview} from './app/services/generation-consent.service';
+import {initializeVerifiedChiaRuntime,verifiedChiaRuntime} from './app/utils/verified-chia-runtime';
+import {EvmWalletService} from './app/services/evm-wallet.service';
+import {BrowserWallet,watchBrowserWallets} from './app/services/browser-wallets';
+import {governedBillLabel} from './app/utils/generation-governed-bill';
+
+type Auth={wallet:string;key:string;slot:number;token:string;expires:number};
+const now=()=>Math.floor(Date.now()/1000);
+const check=(ok:unknown)=>{if(!ok)throw new Error('This review or wallet changed. Refresh your saved approvals before signing.');};
+export function operationalPins():ConfirmedAdminPins|null{
+  const p=(pins as {confirmed?:ConfirmedAdminPins}).confirmed;
+  return p && environment.chiaNetwork==='mainnet' && environment.eip712ChainId===8453 && p.generation===environment.founderEnrollment.ceremony &&
+    [p.generation,p.anchor,p.preparation,p.source,p.authority].every(mainnetDigest) && p.identities?.length===3 && p.identities.every(mainnetDigest) && p.daily?.length===3?p:null;
+}
+function baseChallenge(owner:string,nonce:string,at:number,gen:string){
+  const fields=(v:string[][])=>v.map(([name,type])=>({name,type}));
+  return {primaryType:'SolslotAdminLogin',domain:{name:'Solslot Protocol',version:'2',chainId:8453},
+    types:{EIP712Domain:fields([['name','string'],['version','string'],['chainId','uint256']]),SolslotAdminLogin:fields([
+      ['owner','address'],['nonce','bytes32'],['issuedAt','uint256'],['authType','string'],['scope','string'],['generationId','bytes32']])},
+    message:{owner:getAddress(owner),nonce,issuedAt:at,authType:'evm',scope:'admin',generationId:gen}};
+}
+@Component({selector:'solslot-confirmed-approvals',standalone:true,templateUrl:'./confirmed-admin.html'})
+export class ConfirmedAdmin {
+  readonly native=inject(NativeFounderWallet);readonly evm=inject(EvmWalletService);
+  readonly config=operationalPins;readonly busy=signal(false);readonly error=signal('');readonly notice=signal('');readonly wallets=signal<BrowserWallet[]>([]);
+  readonly rows=signal<GenerationConsentReview[]>([]);readonly chosen=signal<GenerationConsentReview|null>(null);
+  readonly seat=signal<number|null>(null);readonly billLabel=governedBillLabel;
+  private http=inject(HttpClient);private session?:Auth;private epoch=0;
+  constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.logout());}
+  private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
+    const headers=s?new HttpHeaders({Authorization:'Bearer '+s.token}):undefined;
+    return await firstValueFrom(this.http.request<any>(method,environment.faucetApi+path,{body,headers}).pipe(timeout(25_000)));
+  }
+  private selected(s?:Auth){
+    check(s&&this.session===s&&s.expires>now()&&this.config());return s!;
+  }
+  private async run(f:()=>Promise<void>){
+    if(this.busy())return; const ticket=this.epoch;
+    this.busy.set(true);this.error.set('');this.notice.set('');
+    try{await f();}catch(e:any){if(ticket===this.epoch){
+      if(e?.status===401 || (this.session && this.session.expires<=now()))this.logout();
+      this.error.set(e?.status===401?'Your session expired. Sign in to check your saved approvals.': e?.status===503?
+      'Confirmed mainnet records are unavailable. No approval was recorded.':e?.status===403?'This wallet is not assigned to the review.':
+      e instanceof Error && !('status' in e)?e.message:'The desk could not confirm the result. Check saved approvals before trying again.');}}
+    finally{this.busy.set(false);}
+  }
+  async login(browser?:BrowserWallet){await this.run(async()=>{
+    const p=this.config(),epoch=this.epoch;check(p);if(browser)check(this.wallets().includes(browser));
+    const wallet=browser?(await this.evm.connectInjected(browser.provider)).toLowerCase():await this.native.connect('sage','',true);
+    const slot=p!.daily.findIndex(k=>k.length===98?'chia_bls:'+k===wallet:computeAddress(k).toLowerCase()===wallet);
+    check(slot>=0&&epoch===this.epoch);const auth_type=browser?'evm':'chia_bls';
+    const c=await this.request('POST','/admin/auth/challenge',{owner:wallet,auth_type});check(epoch===this.epoch && mainnetDigest(c.nonce) && c.expires_at>now() && c.expires_at<=now()+610);
+    let signature:string;
+    if(!browser){
+      check(c.typed_data==null && c.typedData==null);
+      signature=await this.native.sign({...c,typedData:null},{purpose:'admin-sign-in',wallet,generation:p!.generation,release:p!.anchor,
+        preparation:p!.preparation,slot:slot+1,nonce:c.nonce,expiresAt:c.expires_at});
+    }else{
+      const at=c.typed_data?.message?.issuedAt;check(Number.isSafeInteger(at)&&at>=now()-600 && at<=now()+15 && at<c.expires_at);
+      const expected=baseChallenge(wallet,c.nonce,at,p!.generation);check(canonicalConsent(expected)===canonicalConsent(c.typed_data));
+      signature=await this.evm.signTypedData(expected);check(this.evm.recoverCompressedPubkey(expected,signature).toLowerCase()===p!.daily[slot]);
+    }
+    check(epoch===this.epoch&&c.expires_at>now());
+    const a=await this.request('POST','/admin/auth/login',{owner:wallet,auth_type,nonce:c.nonce,signature});
+    check(epoch===this.epoch&&a.owner===wallet && a.authority_slot===slot && a.compressed_pubkey===p!.daily[slot] && typeof a.jwt==='string' && a.jwt.length>0 &&
+      Number.isSafeInteger(a.expires_at)&&a.expires_at>now()&&a.expires_at<=now()+43200);
+    this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at};this.seat.set(slot+1);await this.refreshRows(this.session);
+  });}
+  private async refreshRows(s:Auth){
+    this.selected(s);const v=await this.request('GET','/admin/generation/consents',null,s);this.selected(s);
+    check(v.network==='mainnet'&&v.generationId===this.config()!.generation&&Array.isArray(v.reviews)&&v.reviews.length<=50);
+    this.rows.set(v.reviews.map((r:GenerationConsentReview)=>validateSelectedConsent(r,this.config()!)));this.chosen.set(null);
+  }
+  async refresh(){await this.run(()=>this.refreshRows(this.selected(this.session)));}
+  label(r:GenerationConsentReview){return r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
+  details(r:GenerationConsentReview){return JSON.stringify(r.request,null,2);}
+  canSign(r:GenerationConsentReview){const s=this.session;return !!s && s.expires>now() && r.expiresAt>now() && r.stage==='AWAITING_APPROVALS' &&
+      r.challenges.some(c=>c.slot===s.slot&&c.publicKey===s.key)&&!r.signatures.some(x=>x.slot===s.slot);}
+  signLabel(){return this.session?.wallet.startsWith('chia_bls:')?'Review transaction in Sage':'Review Chia approval in Base wallet';}
+  async sign(){await this.run(async()=>{
+    const p=this.config(),s=this.selected(this.session),selected=this.chosen();check(p&&selected&&this.canSign(selected));
+    const path='/admin/generation/consents/'+selected!.packageId;
+    const r=validateSelectedConsent(await this.request('GET',path,null,s),p!);this.selected(s);
+    check(this.canSign(r)&&canonicalConsent(r)===canonicalConsent(selected));
+    const c=r.challenges.find(c=>c.slot===s.slot)!;let signature:string;
+    if(s.wallet.startsWith('chia_bls:')){
+      await initializeVerifiedChiaRuntime();this.selected(s);check(this.canSign(r));
+      const spend=verifyIdentitySpend(c as unknown as NativeIdentityChallenge,r.identityCoins[s.slot],r.authorityPuzzleHash,r.authorityDelegatedHash,verifiedChiaRuntime());
+      signature=await this.native.signIdentitySpend(s.wallet,spend);
+    }else{check(this.evm.address()?.toLowerCase()===s.wallet);
+      signature=await this.evm.signAuthorityV3ChiaAction(c.typedData,{coinId:c.coinId,delegatedPuzzleHash:c.delegatedPuzzleHash,compressedPubkey:c.publicKey});}
+    this.selected(s);check(this.canSign(r));
+    const saved=validateSelectedConsent(await this.request('POST',path+'/sign',{signature},s),p!);this.selected(s);
+    check(saved.packageId===r.packageId&&saved.requestDigest===r.requestDigest&&saved.signatures.some(v=>v.slot===s.slot));
+    this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.chosen.set(saved);this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
+  });}
+  logout(){this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();}
+}

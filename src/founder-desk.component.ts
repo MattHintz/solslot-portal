@@ -1,0 +1,143 @@
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { ConfirmedAdmin } from './confirmed-admin.component';
+import { FormsModule } from '@angular/forms';
+import { GenesisComponent } from './app/pages/admin/genesis/genesis.component';
+import { BrowserWallet, watchBrowserWallets } from './app/services/browser-wallets';
+import { AdminStatusRefresh } from './app/services/admin-status-refresh.service';
+import { NativeFounderWallet, NativeWalletApp, nativeWalletId, mainnetDigest } from './app/services/native-founder-wallet.service';
+import { FounderAllocation, PreparedFounderAllocation, ResumeChallenge, TypedAction } from './app/services/admin-launch.service';
+import { generationAllocationMatches } from './app/utils/founder-allocation-review';
+import { environment } from './environments/environment';
+
+@Component({
+  selector: 'solslot-founders', standalone: true, imports: [FormsModule,ConfirmedAdmin], providers: [AdminStatusRefresh],
+  templateUrl: './founders.html', styleUrl:'./founder-desk.component.scss'
+})
+export class FounderDesk extends GenesisComponent {
+  readonly isOperational=signal(location.hash==='#approvals');
+  private founderInitialized=false;
+  override async ngOnInit(){if(!this.isOperational()&&!this.founderInitialized){this.founderInitialized=true;await super.ngOnInit();}}
+  readonly wallets = signal<BrowserWallet[]>([]);
+  private selected?: BrowserWallet;
+  private chosen?: NativeWalletApp;
+  readonly native=inject(NativeFounderWallet);
+  readonly receipt=signal<PreparedFounderAllocation|null>(null);
+  readonly receive=signal<FounderAllocation|null>(null);
+  readonly allocationBusy=signal(false);
+  readonly nativeSession=()=>nativeWalletId(this.workspace()?.session.wallet);
+  readonly productionPins=()=>environment.founderEnrollment;
+  readonly nativeApp=signal<NativeWalletApp>('sage');
+  referenceAddress='';
+  constructor() {
+    super();
+    const route=()=>{this.native.reset();this.isOperational.set(location.hash==='#approvals');if(!this.isOperational())void this.ngOnInit();};
+    window.addEventListener('hashchange',route);inject(DestroyRef).onDestroy(()=>window.removeEventListener('hashchange',route));
+    try{this.referenceAddress=localStorage.getItem('solslot.founders.mainnet.referenceAddress')||'';}catch{}
+    inject(DestroyRef).onDestroy(watchBrowserWallets(values=>this.wallets.set(values)));
+  }
+  ready() { return this.publicStatus()?.enabled && this.publicStatus()?.network === 'mainnet'; }
+  async useWallet(w:BrowserWallet) {
+    if (!this.ready() || this.pending() || !this.wallets().includes(w)) return;
+    this.chosen=undefined;this.native.reset();this.selected = w;
+    try {
+      if (this.ownerToken()) await this.claimOwner('injected');
+      else if(this.enrollmentToken()) await this.acceptInvite('injected');
+      else await this.signIn('injected');
+    } finally {this.selected=undefined;}
+  }
+  async useChia(app:NativeWalletApp) {
+    if (!this.ready() || this.pending() || this.allocationBusy()) return;
+    this.selected=undefined;this.chosen=app;this.nativeApp.set(app);
+    try {
+      if(this.ownerToken())await this.claimOwner('chia');
+      else if(this.enrollmentToken())await this.acceptInvite('chia');
+      else await this.signIn('chia');
+      if(app==='reference' && this.native.referenceAddress && this.nativeSession()) {
+        this.referenceAddress=this.native.referenceAddress;
+        try{localStorage.setItem('solslot.founders.mainnet.referenceAddress',this.referenceAddress);}catch{}
+      }
+    } finally {this.chosen=undefined;}
+  }
+  protected override async connect(kind:'chia'|'injected'|'walletconnect'):Promise<string>{
+    if(!this.ready())throw new Error('Mainnet enrollment is closed.');
+    if(kind==='chia' && this.chosen)return this.native.connect(this.chosen,this.chosen==='reference'?this.referenceAddress.trim():'');
+    if(kind==='injected' && this.selected)return this.wallet.connectInjected(this.selected.provider);
+    throw new Error('Choose your enrolled administrator wallet.');
+  }
+  protected override async signEnrollment(wallet:string,p:TypedAction) {
+    if(!nativeWalletId(wallet))return super.signEnrollment(wallet,p);
+    return this.native.sign(p,{purpose:'enroll',wallet,generation:this.productionPins().ceremony,
+      release:this.productionPins().release,slot:p.slot,expiresAt:p.expiresAt});
+  }
+  protected override async signResume(wallet:string,p:ResumeChallenge) {
+    if(!nativeWalletId(wallet))return super.signResume(wallet,p);
+    return this.native.sign(p,{purpose:'founder-sign-in',wallet,generation:this.productionPins().ceremony,
+      release:this.productionPins().release,nonce:p.nonce,expiresAt:p.expiresAt});
+  }
+  async copyPairing() {
+    const uri=this.native.pairing();
+    if(uri)try{await navigator.clipboard.writeText(uri);}
+    catch{this.error.set('Select and copy the private pairing link in the field.');}
+  }
+  private requireSession() {
+    const s=this.workspace()?.session;
+    if(!this.ready() || !s || s.setup || !s.wallet || s.expiresAt<=Date.now()/1000)
+      throw new Error('Your founder session expired. Sign in again to review your receiving vault.');
+    return {wallet:s.wallet,slot:s.slot};
+  }
+  private sameFounder(expected:{wallet:string;slot:number}) {
+    const s=this.requireSession();
+    if(s.wallet!==expected.wallet || s.slot!==expected.slot)throw new Error('The signed-in founder changed. Open your own review again.');
+  }
+  async reviewAllocation(){
+    if(this.allocationBusy() || this.pending())return;
+    this.allocationBusy.set(true);this.error.set(null);this.receive.set(null);this.receipt.set(null);
+    try{
+      const s=this.requireSession(),a=await this.launch.founderAllocation();
+      this.sameFounder(s);
+      if(a.network!=='mainnet' || a.generationId!==this.productionPins().ceremony || a.releaseHash!==this.productionPins().release ||
+         a.administratorSlot!==s.slot || a.enrolledWallet!==s.wallet || a.canSubmit!==false || a.plannedAllocationSGT!==10000)
+        throw new Error('The saved allocation is for a different founder or release.');
+      this.receive.set(a);
+      if(a.status==='awaiting_reviewed_destinations')return;
+      if(a.status!=='proposed_destination')throw new Error('This allocation is not ready for review.');
+      const p=await this.launch.prepareFounderAllocation();this.sameFounder(s);
+      generationAllocationMatches(a,p);this.receipt.set(p);
+    }catch(e){this.error.set(this.describe(e));}finally{this.allocationBusy.set(false);}
+  }
+  async confirmAllocation(app:NativeWalletApp|'base', w?:BrowserWallet) {
+    if(this.allocationBusy() || this.pending())return;
+    const a=this.receive(),p=this.receipt();
+    if(!a || !p || p.acknowledgedAt!==null)return;
+    this.allocationBusy.set(true);this.error.set(null);
+    try{
+      const s=this.requireSession();generationAllocationMatches(a,p);
+      let signature:string;
+      if(nativeWalletId(s.wallet)){
+        if(app==='base')throw new Error('Choose your enrolled Chia wallet.');
+        if(await this.native.connect(app,app==='reference'?this.referenceAddress.trim():'')!==s.wallet)throw new Error('Use the Chia wallet enrolled for this seat.');
+        this.sameFounder(s);
+        signature=await this.native.sign(p,{purpose:'receive-founding-sgt',wallet:s.wallet,generation:a.generationId,
+            release:a.releaseHash,slot:s.slot,allocation:p});
+      }else{
+        if(app!=='base'||!w||!this.wallets().includes(w) || !p.typedData)throw new Error('Select your enrolled Base wallet.');
+        if((await this.wallet.connectInjected(w.provider)).toLowerCase()!==s.wallet.toLowerCase())throw new Error('Choose your enrolled Base account.');
+        this.sameFounder(s);
+        signature=await this.wallet.signFounderAllocation(p.typedData,a,p);
+      }
+      this.sameFounder(s);
+      const saved=await this.launch.acknowledgeFounderAllocation(p.preparationManifest,signature);
+      this.sameFounder(s);generationAllocationMatches(a,saved);
+      if(!Number.isSafeInteger(saved.acknowledgedAt))throw new Error('Check the saved receipt before trying again.');
+      this.receipt.set(saved);this.message.set('Receiving vault confirmed. No SGT has been issued by this signature.');
+    }catch(e){this.error.set(this.describe(e));}finally{this.allocationBusy.set(false);}
+  }
+  private describe(e:unknown):string {
+    const http=e as {status?:number;error?:{detail?:unknown}};
+    if(http?.status===401)return 'Your session expired. Sign in again, then reopen your saved review.';
+    if(http?.status===409)return 'Your receiving vault is waiting for a fresh mainnet confirmation. Check again later.';
+    return e instanceof Error?e.message:'The desk could not check this review. Try checking again.';
+  }
+  override async logout(){this.native.reset();this.receipt.set(null);this.receive.set(null);await super.logout();}
+  override ngOnDestroy(){this.native.reset();super.ngOnDestroy();}
+}
