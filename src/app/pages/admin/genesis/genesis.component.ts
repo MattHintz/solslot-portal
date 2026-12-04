@@ -11,6 +11,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { environment } from '../../../../environments/environment';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
@@ -679,7 +680,7 @@ export class GenesisComponent implements OnInit, OnDestroy {
     this.message.set('Enrollment complete. This wallet is now mapped to its administrator role.');
   }
 
-  private async connect(kind: WalletKind): Promise<string> {
+  protected async connect(kind: WalletKind): Promise<string> {
     return kind === 'injected'
       ? this.wallet.connectInjected()
       : this.wallet.connectWalletConnect({ resetSession: true });
@@ -967,6 +968,12 @@ export class GenesisComponent implements OnInit, OnDestroy {
   private async reloadWorkspace(reissueOwner = false): Promise<void> {
     const workspace = await this.launch.workspace();
     this.workspace.set(workspace);
+    if (environment.chiaNetwork === 'mainnet' && environment.founderEnrollment.release) {
+      if (workspace.session.setup && !this.enrollmentToken() && reissueOwner) {
+        this.enrollmentToken.set((await this.launch.reissueOwnerEnrollment()).ownerEnrollmentToken);
+      }
+      return;
+    }
     if(this.generationId && !workspace.session.setup){
       this.stopProgressPolling();this.stopRailPolling();this.stopRehearsalPolling();return;
     }

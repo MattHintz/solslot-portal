@@ -681,7 +681,9 @@ export class EvmWalletService {
   }
 
   private assertLaunchBinding(typedData: Eip712TypedData, binding: LaunchCeremonyBinding): void {
-    if (!binding || ![11155111,84532,8453].includes(binding.evmChainId) ||
+    const founder = environment.chiaNetwork === 'mainnet' && !!environment.founderEnrollment.release;
+    if (!binding || (founder ? (binding.evmChainId !== environment.eip712ChainId || ![1,8453].includes(binding.evmChainId) ||
+        binding.ceremonyId !== environment.founderEnrollment.ceremony || typedData.primaryType !== 'SolslotLaunchResume') : ![11155111,84532,8453].includes(binding.evmChainId)) ||
         (binding.generationId || null) !== deploymentGeneration() ||
         Number(typedData.domain.chainId) !== binding.evmChainId ||
         !isHexString(binding.ceremonyId,32) || /^0x0+$/.test(binding.ceremonyId) ||
@@ -710,6 +712,8 @@ export class EvmWalletService {
   }
 
   async signLaunchAction(typedData: Eip712TypedData, binding?: LaunchCeremonyBinding): Promise<string> {
+    const founder = environment.chiaNetwork === 'mainnet' && !!environment.founderEnrollment.release;
+    if (founder && !binding) throw new Error('The production sign-in does not identify this founding ceremony.');
     if (binding) this.assertLaunchBinding(typedData, binding);
     const launchChain = binding?.evmChainId ?? environment.eip712ChainId;
     const address = this.address();
@@ -788,6 +792,18 @@ export class EvmWalletService {
       throw new Error('Refusing an incomplete RC21 launch action.');
     }
 
+    if (founder) {
+      const provider=this.eip1193;
+      const check=async()=>{
+        if (!binding || provider!==this.eip1193 || address!==this.address() ||
+            Number(typedData.message['expiresAt']) <= Math.floor(Date.now()/1000))
+          throw new Error('The founder sign-in expired or the wallet changed.');
+        this.assertLaunchBinding(typedData,binding);
+      };
+      await check();
+      const signed=await this.signTypedDataOnChain(typedData,launchChain,check);
+      await check(); return signed;
+    }
     return this.signTypedDataOnChain(typedData, launchChain);
   }
 

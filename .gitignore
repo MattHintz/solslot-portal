@@ -50,3 +50,5 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+/.founder-input/

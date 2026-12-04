@@ -73,6 +73,18 @@
               ],
               "outputHashing": "all"
             },
+            "mainnet-founders": {
+              "browser": "src/main.founders.ts",
+              "styles": ["src/styles.founders.scss"],
+              "index": { "input": "src/index.founders.html", "output": "index.html" },
+              "optimization": { "fonts": false, "styles": { "inlineCritical": false } },
+              "fileReplacements": [
+                { "replace": "src/environments/environment.ts", "with": "src/environments/environment.mainnet-founders.ts" },
+                { "replace": "src/environments/founder-build-pins.ts", "with": ".founder-input/pins.ts" }
+              ],
+              "baseHref": "/genesis-admin/mainnet/desk/",
+              "outputHashing": "all"
+            },
             "ceremony": {
               "optimization": {
                 "fonts": false,
