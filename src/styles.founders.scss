@@ -1,0 +1,7 @@
+:root { color-scheme: dark; background: #081510; color: #eff7f2; font: 1rem/1.5 system-ui,sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1,h2,p { overflow-wrap: anywhere; }
+label { display: grid; gap: .35rem; margin-block: .8rem; }
+input,button { font: inherit; max-width: 100%; }
+button:focus-visible,input:focus-visible { outline: 3px solid #89e3b1; outline-offset: 2px; }
