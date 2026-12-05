@@ -24,7 +24,7 @@
 @else if (!workspace() || enrollmentToken() || ownerToken() || workspace()?.session?.setup) {
   @if (ownerToken()) {<p>Claim your private owner invitation and choose your daily administrator wallet.</p><label>Your name <input [(ngModel)]="ownerName" autocomplete="name"></label>}
   @else if (enrollmentToken()) {<p>Your signature enrolls the wallet you choose for your assigned role. No funds move.</p>}
-  @else {<p>Already enrolled? Choose your wallet to sign in. New administrators need their own private invitation.</p>}
+  @else {<p>First visit? Open the full link from your private founder invitation. Already enrolled? Choose your wallet below to sign in.</p>}
   <h2>Chia wallet</h2><p>Use your Chia mainnet wallet. You can enroll, sign in and confirm your receiving vault without a Base account or gas.</p>
   <div class="wallet-actions"><button type="button" class="btn btn--primary" [disabled]="!!pending()" (click)="useChia('sage')">Connect Sage</button>
   <button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="useChia('reference')">Connect Chia Blockchain</button></div>
