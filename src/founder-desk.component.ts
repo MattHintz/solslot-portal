@@ -32,7 +32,19 @@ export class FounderDesk extends GenesisComponent {
   referenceAddress='';
   constructor() {
     super();
-    const route=()=>{this.native.reset();this.remote.reset();this.isOperational.set(location.hash==='#approvals');if(!this.isOperational())void this.ngOnInit();};
+    const route = () => {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      if (fragment.get('launch-owner') || fragment.get('launch-invite')) {
+        // Open a newly pasted invitation with its own wallet state, as in a fresh tab.
+        // Startup reads the invitation once and removes it from the address bar.
+        window.location.reload();
+        return;
+      }
+      this.native.reset();
+      this.remote.reset();
+      this.isOperational.set(window.location.hash === '#approvals');
+      if (!this.isOperational()) void this.ngOnInit();
+    };
     window.addEventListener('hashchange',route);inject(DestroyRef).onDestroy(()=>window.removeEventListener('hashchange',route));
     try{this.referenceAddress=localStorage.getItem('solslot.founders.mainnet.referenceAddress')||'';}catch{}
     inject(DestroyRef).onDestroy(watchBrowserWallets(values=>this.wallets.set(values)));
