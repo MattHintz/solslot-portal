@@ -1,3 +1,4 @@
+import { ProgressFeed, ProgressPost } from '../components/project-progress/project-progress.models';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -18,6 +19,16 @@ export class CollectionApiService {
   private readonly session = inject(AdminSessionService);
   private readonly approvals = inject(AdminOperationApprovalService);
   private readonly base = environment.faucetApi;
+
+  progress(collectionId: string): Promise<ProgressFeed> {
+    return firstValueFrom(this.http.get<ProgressFeed>(`${this.base}/admin/collections/${encodeURIComponent(collectionId)}/progress`,
+      {headers: this.headers()}).pipe(timeout(20000)));
+  }
+
+  saveProgress(collectionId: string, revision: number, entries: ProgressPost[]): Promise<ProgressFeed> {
+    return firstValueFrom(this.http.put<ProgressFeed>(`${this.base}/admin/collections/${encodeURIComponent(collectionId)}/progress`,
+      {revision, entries}, {headers: this.headers()}).pipe(timeout(20000)));
+  }
 
   featureStatus(): Promise<CollectionFeatureStatus> {
     return firstValueFrom(
