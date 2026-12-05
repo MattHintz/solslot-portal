@@ -56,6 +56,37 @@ describe('Base mainnet administrator WalletConnect',()=>{
     expect(capture.map(q=>JSON.parse(q.request.params[1]).primaryType)).toEqual([enroll.primaryType,resume.primaryType,recipient.primaryType,'SolslotAdminLogin',spend.primaryType]);
     expect(capture.every(q=>q.chainId===chain&&q.topic===s.topic&&q.expiry===300&&q.request.method===method&&q.request.params[0].toLowerCase()===addr.toLowerCase())).toBeTrue();
   });
+  for(const mode of ['valid','dead','expired','changed-account','other-topic','signed-out','no-marker'])it('handles a reopened desk with '+mode+' pairing',async()=>{
+    peer.session.getAll=()=>[s];
+    peer.ping=jasmine.createSpy().and.resolveTo();
+    if(mode!=='no-marker')await svc.connect();
+    if(mode==='signed-out')svc.reset();
+    if(mode==='dead')peer.ping.and.rejectWith(Error('offline'));
+    if(mode==='expired'||mode==='changed-account'||mode==='other-topic'){
+      const stale=structuredClone(s);
+      if(mode==='expired')stale.expiry=1;
+      if(mode==='changed-account')stale.namespaces.eip155.accounts=[chain+':'+other.address];
+      if(mode==='other-topic')stale.topic='another-session';
+      peer.session.getAll=()=>[stale];
+    }
+    // Reload recreates the service while keeping the tab's previously approved transport.
+    const next=new MainnetBaseWalletConnect();spyOn<any>(next,'createClient').and.resolveTo(peer);
+    peer.connect.calls.reset();
+    const provider=await next.connect();
+    expect(peer.connect.calls.count()).toBe(mode==='valid'?0:1);
+    expect(peer.ping.calls.count()).toBe(mode==='valid'||mode==='dead'?1:0);
+    expect(await provider.request({method:'eth_accounts'})).toEqual([addr]);
+    expect(capture).toEqual([]);expect(next.uri()).toBe('');
+    next.reset();
+  });
+  it('cancels a reconnect check without opening a replacement QR',async()=>{
+    peer.session.getAll=()=>[s];await svc.connect();
+    let started!:()=>void;const pingStarted=new Promise<void>(yes=>started=yes);
+    peer.ping=()=>{started();return new Promise(()=>{});};
+    const next=new MainnetBaseWalletConnect();spyOn<any>(next,'createClient').and.resolveTo(peer);
+    peer.connect.calls.reset();const run=next.connect();await pingStarted;next.reset();
+    await expectAsync(run).toBeRejected();expect(peer.connect).not.toHaveBeenCalled();expect(capture).toEqual([]);
+  });
   for(const mode of ['missing-v4','wrong-chain','two-accounts','expired','staging'])it('refuses '+mode+' before requesting a signature',async()=>{
     const ns=s.namespaces.eip155;
     if(mode==='missing-v4')ns.methods=['eth_signTypedData'];if(mode==='wrong-chain')ns.chains=['eip155:1'];

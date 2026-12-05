@@ -1,6 +1,6 @@
 import {privatePairingQr} from '../utils/private-pairing-qr';
 import {Injectable,signal} from '@angular/core';
-import {getAddress,verifyTypedData} from 'ethers';
+import {getAddress,id,verifyTypedData} from 'ethers';
 import type SignClient from '@walletconnect/sign-client';
 import type {InjectedEthereum} from './browser-wallets';
 import {environment} from '../../environments/environment';
@@ -90,9 +90,28 @@ export class MainnetBaseWalletConnect {
   assertAccount(address:string){this.guard(this.epoch.signal);if(getAddress(address)!==this.selected)throw changed();}
   private release(topic:string){void this.client?.disconnect({topic,reason:{code:6000,message:'Administrator session ended'}}).catch(()=>{});}
   reset(){
-    const topic=this.session?.topic;this.session=undefined;this.epoch.abort();this.epoch=new AbortController();
+    this.remember();const topic=this.session?.topic;this.session=undefined;this.epoch.abort();this.epoch=new AbortController();
     this.selected='';this.provider=undefined;this.busy=false;this.uri.set('');this.qr.set('');this.status.set('');
     for(const f of [...this.onDisconnect])f();this.onDisconnect.clear();if(topic)this.release(topic);
+  }
+  // Remember only a digest for the session chosen on this tab and launch.
+  // A remembered transport never replaces the desk's signed login challenge.
+  private get markerKey(){return 'solslot.founders.base.session.'+environment.founderEnrollment.ceremony;}
+  hasSavedPairing(){try{return !!sessionStorage.getItem(this.markerKey);}catch{return false;}}
+  private sessionDigest(s:Session){return id(JSON.stringify([s.topic,accountOf(s),chain,environment.founderEnrollment.release]));}
+  private remember(s?:Session){try{if(s)sessionStorage.setItem(this.markerKey,this.sessionDigest(s));else sessionStorage.removeItem(this.markerKey);}catch{}}
+  private async resume(cl:SignClient,e:AbortSignal):Promise<Session|undefined>{
+    try{
+      const mark=sessionStorage.getItem(this.markerKey);if(!mark)return;
+      const matches=cl.session.getAll().filter(s=>{try{return this.sessionDigest(s)===mark;}catch{return false;}});
+      if(matches.length!==1)throw changed();
+      const {topic}=matches[0];
+      this.status.set('Checking the Base wallet you paired in this tab…');
+      await timebound(cl.ping({topic}),e,4500);
+      const live=cl.session.get(topic);
+      if(e.aborted||live.topic!==topic||this.sessionDigest(live)!==mark)throw changed();
+      return live;
+    }catch{if(!e.aborted)this.remember();return;}
   }
   async connect():Promise<InjectedEthereum>{
     requireMainnet();
@@ -101,13 +120,18 @@ export class MainnetBaseWalletConnect {
     this.busy=true;const e=this.epoch.signal;this.status.set('Preparing a private Base WalletConnect link…');
     try{
       const cl=await timebound(this.transport(),e,20_000);if(e.aborted)throw changed();
-      const proposal=await timebound(cl.connect({requiredNamespaces:{eip155:{chains:[chain],methods:[method],events:['chainChanged','accountsChanged']}}}),e,20_000);
-      if(e.aborted||!proposal.uri?.startsWith('wc:')||proposal.uri.length>2048)throw changed();
-      this.uri.set(proposal.uri);this.status.set('Scan the QR in your wallet, or copy the private link. Select your enrolled Base account.');
-      const qrUri=proposal.uri;
-      void privatePairingQr(qrUri).then(png=>{if(!e.aborted&&this.uri()===qrUri)this.qr.set(png);}).catch(()=>{});
-      const pending=proposal.approval().then(s=>{if(e.aborted){this.release(s.topic);throw changed();}this.session=s;return s;});
-      const s=await timebound(pending,e,125_000);this.selected=accountOf(s);this.guard(e);
+      let s=await this.resume(cl,e);
+      if(e.aborted)throw changed();
+      if(!s){
+        const proposal=await timebound(cl.connect({requiredNamespaces:{eip155:{chains:[chain],methods:[method],events:['chainChanged','accountsChanged']}}}),e,20_000);
+        if(e.aborted||!proposal.uri?.startsWith('wc:')||proposal.uri.length>2048)throw changed();
+        this.uri.set(proposal.uri);this.status.set('Scan the QR in your wallet, or copy the private link. Select your enrolled Base account.');
+        const qrUri=proposal.uri;
+        void privatePairingQr(qrUri).then(png=>{if(!e.aborted&&this.uri()===qrUri)this.qr.set(png);}).catch(()=>{});
+        const pending=proposal.approval().then(s=>{if(e.aborted){this.release(s.topic);throw changed();}this.session=s;return s;});
+        s=await timebound(pending,e,125_000);
+      }
+      this.session=s;this.selected=accountOf(s);this.guard(e);this.remember(s);
       this.status.set('Base wallet connected. Review the readable message when requested.');
       const provider:InjectedEthereum={
         on:(event,f)=>{if(event==='disconnect'&&!e.aborted)this.onDisconnect.add(f);},
