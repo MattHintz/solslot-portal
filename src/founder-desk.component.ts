@@ -62,6 +62,7 @@ export class FounderDesk extends GenesisComponent {
   async useBaseRemote() {
     if(!this.ready()||this.pending()||this.allocationBusy())return;
     this.native.reset();this.selected=undefined;this.chosen=undefined;
+    if(this.ownerToken()||this.enrollmentToken())this.remote.reset();
     if(this.ownerToken())await this.claimOwner('walletconnect');
     else if(this.enrollmentToken())await this.acceptInvite('walletconnect');else await this.signIn('walletconnect');
   }
@@ -115,7 +116,8 @@ export class FounderDesk extends GenesisComponent {
   }
   private requireSession() {
     const s=this.workspace()?.session;
-    if(!this.ready() || !s || s.setup || !s.wallet || s.expiresAt<=Date.now()/1000)
+    if(s && s.expiresAt<=Date.now()/1000)throw Object.assign(new Error('Expired session'),{status:401});
+    if(!this.ready() || !s || s.setup || !s.wallet)
       throw new Error('Your founder session expired. Sign in again to review your receiving vault.');
     return {wallet:s.wallet,slot:s.slot};
   }
@@ -123,8 +125,16 @@ export class FounderDesk extends GenesisComponent {
     const s=this.requireSession();
     if(s.wallet!==expected.wallet || s.slot!==expected.slot)throw new Error('The signed-in founder changed. Open your own review again.');
   }
+  private allocationFailure(e:unknown,session:unknown){
+    if(this.workspace()?.session!==session)return;
+    if((e as {status?:number})?.status===401){
+      this.generationSessionExpired();this.receive.set(null);this.receipt.set(null);this.invitationLinks.set({});
+    }
+    this.error.set(this.describe(e));
+  }
   async reviewAllocation(){
     if(this.allocationBusy() || this.pending())return;
+    const session=this.workspace()?.session;
     this.allocationBusy.set(true);this.error.set(null);this.receive.set(null);this.receipt.set(null);
     try{
       const s=this.requireSession(),a=await this.launch.founderAllocation();
@@ -137,12 +147,13 @@ export class FounderDesk extends GenesisComponent {
       if(a.status!=='proposed_destination')throw new Error('This allocation is not ready for review.');
       const p=await this.launch.prepareFounderAllocation();this.sameFounder(s);
       generationAllocationMatches(a,p);this.receipt.set(p);
-    }catch(e){this.error.set(this.describe(e));}finally{this.allocationBusy.set(false);}
+    }catch(e){this.allocationFailure(e,session);}finally{this.allocationBusy.set(false);}
   }
   async confirmAllocation(app:NativeWalletApp|'base'|'walletconnect', w?:BrowserWallet) {
     if(this.allocationBusy() || this.pending())return;
     const a=this.receive(),p=this.receipt();
     if(!a || !p || p.acknowledgedAt!==null)return;
+    const session=this.workspace()?.session;
     this.allocationBusy.set(true);this.error.set(null);
     try{
       const s=this.requireSession();generationAllocationMatches(a,p);
@@ -165,7 +176,7 @@ export class FounderDesk extends GenesisComponent {
       this.sameFounder(s);generationAllocationMatches(a,saved);
       if(!Number.isSafeInteger(saved.acknowledgedAt))throw new Error('Check the saved receipt before trying again.');
       this.receipt.set(saved);this.message.set('Receiving vault confirmed. No SGT has been issued by this signature.');
-    }catch(e){this.error.set(this.describe(e));}finally{this.allocationBusy.set(false);}
+    }catch(e){this.allocationFailure(e,session);}finally{this.allocationBusy.set(false);}
   }
   private describe(e:unknown):string {
     const http=e as {status?:number;error?:{detail?:unknown}};

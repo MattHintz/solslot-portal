@@ -31,8 +31,9 @@
   <details><summary>Chia Blockchain address changed?</summary><label>Previously enrolled mainnet address
     <input [(ngModel)]="referenceAddress" autocomplete="off" spellcheck="false" placeholder="xch1…"></label>
     <p>Use the address you enrolled with. Chia Blockchain will ask you to prove you control it. Sage uses a fixed wallet key and needs no address entry. After genesis, a Chia administrator needs a wallet that can sign the actual Chia identity transaction. This desk supports that step with Sage.</p></details>
-  <h2>Base wallet</h2><p>Connect your mobile or hardware wallet through a compatible wallet app, or choose a browser wallet. Review the message on your device. If it only displays a hash or asks for blind signing, decline.</p>
+  <h2>Base wallet</h2><p>Returning founders, select the same Base account you enrolled. For a browser extension, choose its name below. For a mobile or hardware wallet, use WalletConnect with your wallet app. Review the message on your device. If it only displays a hash or asks for blind signing, decline.</p>
   <button type="button" class="btn btn--primary" [disabled]="!!pending()" (click)="useBaseRemote()">Connect with WalletConnect on Base</button>
+  @if(!enrollmentToken() && !ownerToken() && remote.hasSavedPairing()){<button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="remote.reset(); useBaseRemote()">Pair a different Base wallet</button>}
   <div class="wallet-actions">@for(w of wallets();track w.provider) {<button class="btn btn--primary" [disabled]="!!pending()" (click)="useWallet(w)">{{w.label}}</button>}
   @empty {<p>No Base browser wallet detected. WalletConnect works without an extension.</p>}</div>
   <p>You choose your SGT receiving vault separately before genesis.</p>
