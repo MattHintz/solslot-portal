@@ -1,3 +1,4 @@
+import { ProjectProgressEditorComponent } from '../../../components/project-progress/project-progress-editor.component';
 import { JourneyTelemetryService } from '../../../services/journey-telemetry.service';
 import { journeyError } from '../../../services/journey-transport';
 import { CommonModule } from '@angular/common';
@@ -54,6 +55,7 @@ type EditorSection =
   | 'governance'
   | 'presale'
   | 'sales'
+  | 'progress'
   | 'updates';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
@@ -71,6 +73,7 @@ type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
     ProjectTeamSummaryComponent,
     AdminRefreshStatusComponent,
     GenerationCollectionMintComponent,
+    ProjectProgressEditorComponent,
   ],
   providers: [AdminStatusRefresh],
   template: `
@@ -568,6 +571,10 @@ type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
                   </div>
                 }
 
+                @case ('progress') {
+                  <pp-project-progress-editor [collectionId]="collection.id" />
+                }
+
                 @case ('updates') {
                   <div class="section-head"><span>Append-only record</span><h2>Updates</h2></div>
                   @for (seal of collection.retainedSeals || []; track seal.revision) {
@@ -793,7 +800,8 @@ export class CollectionEditorComponent implements OnDestroy {
     { id: 'governance', label: 'Governance', group: 'Issuance' },
     { id: 'presale', label: 'Reservations', group: 'Customer operations' },
     { id: 'sales', label: 'Pricing', group: 'Customer operations' },
-    { id: 'updates', label: 'Updates', group: 'Customer operations' },
+    { id: 'progress', label: 'Project progress', group: 'Customer operations' },
+    { id: 'updates', label: 'Metadata history', group: 'Customer operations' },
   ];
   readonly workspace = signal<CollectionWorkspace | null>(null);
   readonly feature = signal<CollectionFeatureStatus | null>(null);
