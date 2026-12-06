@@ -12,6 +12,8 @@ import {GenerationConsentReview} from './app/services/generation-consent.service
 import {initializeVerifiedChiaRuntime,verifiedChiaRuntime} from './app/utils/verified-chia-runtime';
 import {EvmWalletService} from './app/services/evm-wallet.service';
 import {BrowserWallet,watchBrowserWallets} from './app/services/browser-wallets';
+import {GenerationSolsBatchesComponent} from './app/components/admin-workspace/generation-sols-batches.component';
+import {GenerationSolsBatchesService, MAINNET_BATCH_ADMIN} from './app/services/generation-sols-batches.service';
 import {governedBillLabel} from './app/utils/generation-governed-bill';
 
 type Auth={wallet:string;key:string;slot:number;token:string;expires:number;remote:boolean};
@@ -29,12 +31,22 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
       ['owner','address'],['nonce','bytes32'],['issuedAt','uint256'],['authType','string'],['scope','string'],['generationId','bytes32']])},
     message:{owner:getAddress(owner),nonce,issuedAt:at,authType:'evm',scope:'admin',generationId:gen}};
 }
-@Component({selector:'solslot-confirmed-approvals',standalone:true,templateUrl:'./confirmed-admin.html'})
+@Component({
+  selector:'solslot-confirmed-approvals', standalone:true, templateUrl:'./confirmed-admin.html',
+  imports:[GenerationSolsBatchesComponent],
+  providers:[GenerationSolsBatchesService, {provide:MAINNET_BATCH_ADMIN, useFactory: () => {
+    const desk = inject(ConfirmedAdmin);
+    return { generation: () => desk.config()?.generation ?? null, jwt: () => desk.batchJwt() };
+  }}],
+})
 export class ConfirmedAdmin {
   readonly remote=inject(MainnetBaseWalletConnect);readonly native=inject(NativeFounderWallet);readonly evm=inject(EvmWalletService);
   readonly config=operationalPins;readonly busy=signal(false);readonly error=signal('');readonly notice=signal('');readonly wallets=signal<BrowserWallet[]>([]);
   readonly rows=signal<GenerationConsentReview[]>([]);readonly chosen=signal<GenerationConsentReview|null>(null);
-  readonly seat=signal<number|null>(null);readonly billLabel=governedBillLabel;
+  readonly seat=signal<number|null>(null);
+  readonly showBatches=signal(false);
+  batchJwt(){return this.selected(this.session).token;}
+  readonly billLabel=governedBillLabel;
   private http=inject(HttpClient);private session?:Auth;private epoch=0;
   constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.logout());}
   private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
@@ -115,5 +127,5 @@ export class ConfirmedAdmin {
     check(saved.packageId===r.packageId&&saved.requestDigest===r.requestDigest&&saved.signatures.some(v=>v.slot===s.slot));
     this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.chosen.set(saved);this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
   });}
-  logout(){this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
+  logout(){this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
 }

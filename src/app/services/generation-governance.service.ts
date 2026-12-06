@@ -16,7 +16,7 @@ export type MaintenanceSponsorship=AnchorSponsorship & (
 export const sponsoredKinds:readonly string[]=['OPEN_PROPOSAL','ANCHOR_VOTE','CAST_VOTE','FINALIZE_VOTE','APPLY_STATUTES','UNLOCK_STAKES'];
 
 export interface GenerationOperationStatus {
-  generationId:string;network:'testnet11';operationId:string;kind:string;intentHash:string;
+  generationId:string;network:'testnet11'|'mainnet';operationId:string;kind:string;intentHash:string;
   stage:'PREPARED'|'DISPATCHING'|'RECONCILING'|'SUBMITTED'|'CONFIRMED'|'EXPIRED_RECONCILED';transactionId:string|null;
   feeCapMojos:string;createdAt:number;updatedAt:number;lastCheckedAt:number|null;
   errorCode:string|null;confirmedHeight:number|null;nextAction:string;pollAfterSeconds:number;
@@ -40,7 +40,7 @@ export function mergeGenerationReceipt(previous:GenerationOperationStatus|undefi
 }
 
 export interface GenerationOperations {
-  generationId:string;network:'testnet11';available:boolean;operations:GenerationOperationStatus[];pollAfterSeconds:number;
+  generationId:string;network:'testnet11'|'mainnet';available:boolean;operations:GenerationOperationStatus[];pollAfterSeconds:number;
   executionEnabled:boolean;maximumFeeMojos:string;
   anchorSponsorship?:AnchorSponsorship;
   zeroFeePreparation?:ZeroFeePreparation;
@@ -87,11 +87,12 @@ function validParameterIntent(p:ParameterIntent|undefined):boolean {
   return nav>=60 && nav<=2592000 && oracle>=30 && oracle<=3600 && total<=100 && protocol+sgt===total && epoch>=60 && epoch<=2592000;
 }
 
-export function validateGenerationOperations(value:GenerationOperations):GenerationOperations {
+export function validateGenerationOperations(value:GenerationOperations, mainnetBatchGeneration?:string):GenerationOperations {
+  const network = mainnetBatchGeneration ? 'mainnet' : 'testnet11';
   const hash=(v:string)=>/^0x[0-9a-f]{64}$/.test(v),integer=(v:number)=>Number.isSafeInteger(v)&&v>=0;
   const invalid=()=>{throw new Error('Saved operations do not match the reviewed generation.');};
-  const generation=deploymentGeneration();
-  if(!generation || value.generationId!==generation || value.network!=='testnet11' || typeof value.available!=='boolean' ||
+  const generation=mainnetBatchGeneration ?? deploymentGeneration();
+  if(!generation || value.generationId!==generation || value.network!==network || typeof value.available!=='boolean' ||
       typeof value.executionEnabled!=='boolean' || !/^\d{1,10}$/.test(value.maximumFeeMojos) || BigInt(value.maximumFeeMojos)>1000000000n ||
       !Array.isArray(value.operations) || value.operations.length>50 || (!value.available && value.operations.length))invalid();
   const validFunding=(v:SponsoredSubmission)=>v && v.maximumFeeMojos==='1000000000' && integer(v.expiresAt) && v.expiresAt>0;
@@ -229,7 +230,7 @@ export function validateGenerationOperations(value:GenerationOperations):Generat
         new Set(r.selected.map(c=>c.vaultLauncherId)).size!==r.selected.length ||
         (r.kind==='OPEN_PROPOSAL'?r.votingClosesAt!==null || r.selectedWeight<10000:!integer(r.votingClosesAt!) || !r.votingClosesAt))invalid();
     }
-    if(op.generationId!==generation || op.network!=='testnet11' || !hash(op.operationId) || !hash(op.intentHash) ||
+    if(op.generationId!==generation || op.network!==network || (network==='mainnet' && op.kind!=='PRIMARY_SOLS_BATCH') || !hash(op.operationId) || !hash(op.intentHash) ||
       !['ANCHOR_VOTE','FINALIZE_VOTE','RATIFY_UPGRADE','ACTIVATE_UPGRADE','RATIFY_REOPENING','REOPEN_OPERATIONS',
         'OPEN_PROPOSAL','CAST_VOTE','UNLOCK_STAKES','APPLY_PARAMETERS','APPLY_STATUTES','FUND_REDEMPTION','CLOSE_REWARD_EPOCH','ADVANCE_SGT_REWARDS','CLAIM_SGT_REWARD','CREATE_RECIPIENT_VAULT','INITIALIZE_GENERATION','PROVE_STATE','PAUSE_NEW_OPERATIONS','MINT_COLLECTION','PRIMARY_SOLS_BATCH'].includes(op.kind) ||
       !['PREPARED','DISPATCHING','RECONCILING','SUBMITTED','CONFIRMED','EXPIRED_RECONCILED'].includes(op.stage) ||
