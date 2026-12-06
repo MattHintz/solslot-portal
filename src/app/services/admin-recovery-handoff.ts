@@ -627,8 +627,9 @@ export function validateRecoveryDrill(
 ): string {
   const typed = challenge.evmTypedData;
   const message = typed?.message;
-  const mainnet = typed?.domain?.version === '2' && typed.domain.chainId === 8453;
-  const version = mainnet ? 2 : 1;
+  const native = typed?.domain?.version === '3' && typed.domain.chainId === 8453;
+  const mainnet = native || (typed?.domain?.version === '2' && typed.domain.chainId === 8453);
+  const version = native ? 3 : mainnet ? 2 : 1;
   const chainId = mainnet ? 8453 : 84532;
   const domainFields = [
     { name: 'name', type: 'string' }, { name: 'version', type: 'string' },
@@ -636,7 +637,7 @@ export function validateRecoveryDrill(
   ];
   const fields = [
     { name: 'ceremonyId', type: 'bytes32' }, { name: 'slot', type: 'uint8' },
-    { name: 'dailyWallet', type: 'address' }, { name: 'evmGuardian', type: 'address' },
+    { name: 'dailyWallet', type: native ? 'string' : 'address' }, { name: 'evmGuardian', type: 'address' },
     { name: 'recoveryBlsCommitment', type: 'bytes32' }, { name: 'revision', type: 'uint64' },
     { name: 'nonce', type: 'bytes32' }, { name: 'expiresAt', type: 'uint64' },
   ];
@@ -664,12 +665,19 @@ export function validateRecoveryDrill(
   ) {
     throw new Error('Refusing an altered administrator recovery drill.');
   }
-  getAddress(message['dailyWallet']);
+  if (native) {
+    if (!/^chia_bls:0x[0-9a-f]{96}$/.test(message['dailyWallet'])) {
+      throw new Error('The enrolled Chia daily key is invalid.');
+    }
+  } else {
+    getAddress(message['dailyWallet']);
+  }
   getAddress(message['evmGuardian']);
   const inner = treeHashList([
     toUtf8Bytes('SolslotAdminRecoveryDrill'), version,
     ...(mainnet ? [chainId] : []),
     getBytes(message['ceremonyId']), message['slot'],
+    ...(native ? [toUtf8Bytes(message['dailyWallet'])] : []),
     getBytes(message['recoveryBlsCommitment']), challenge.revision,
     getBytes(message['nonce']), challenge.expiresAt,
   ]);
