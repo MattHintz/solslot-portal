@@ -46,7 +46,7 @@ describe('AdminRecoveryKitService signing boundaries', () => {
 
   it('rejects a native daily key substitution before either recovery key signs', async () => {
     const challenge = structuredClone(NATIVE_RECOVERY_DRILL.challenge);
-    challenge.evmTypedData.message.dailyWallet = 'chia_bls:0x' + '97'.repeat(48);
+    challenge.evmTypedData.message['dailyWallet'] = 'chia_bls:0x' + '97'.repeat(48);
     await expectAsync(service.signDrill(challenge)).toBeRejected();
     expect(blsSign).not.toHaveBeenCalled();
     expect(guardianSign).not.toHaveBeenCalled();
