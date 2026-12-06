@@ -8,7 +8,7 @@ const op:any={generationId:gen,network:'testnet11',operationId:id,kind:'PRIMARY_
   review:{kind:'PRIMARY_SOLS_BATCH',expiresAt:2000000000,primaryCoinIds:[h('4')],orderIds:[h('5')],backingCoinIds:[h('6')]}};
 const desk=()=>({generationId:gen,orders:[{orderId:h('5'),generationId:gen,paymentAmount:'303000',solsAmount:'900900',destinationInnerHash:h('7'),expiresAt:null}],
   operations:[],catalog:{generationId:gen,ready:true,lastCheckedAt:Math.floor(Date.now()/1000),inventory:[{inventoryId:h('4'),currentCoinId:h('4'),
-    deedLauncherId:h('8'),collectionId:h('9'),baseUsdMinor:'300000',subtotalUsdMinor:'303000'}],signedPrice:{round:{validUntil:Math.floor(Date.now()/1000)+600}},
+    deedLauncherId:h('8'),collectionId:h('9'),baseUsdMinor:'300000',subtotalUsdMinor:'303000'}],signedPrice:{round:{assetId:h('0'),validUntil:Math.floor(Date.now()/1000)+600}},
     anchorHash:h('a'),registryCoinId:h('b'),poolCoinId:h('c'),statutesCoinId:h('d'),
     suggestedMatches:[{orderIds:[h('5')],primaryCoinIds:[h('4')],sourceCount:1,stage:'CANDIDATE_REQUIRES_NATIVE_REVIEW'}]}});
 
@@ -34,6 +34,27 @@ describe('Generation original-offer batch review',()=>{
     const args=api.prepare.calls.mostRecent().args;expect(args[2].signerIndices).toEqual([1,2]);
     expect(args[2].expiresAt).toBe(c.desk()!.catalog!.signedPrice.round.validUntil);
     expect(args[3]).toBe(100);expect(api.submit).not.toHaveBeenCalled();f.destroy();
+  }));
+
+  it('prepares a CAT batch only with the selected CAT price', fakeAsync(() => {
+    const data: any = desk();
+    const cat = h('8');
+    data.orders[0].paymentAsset = cat;
+    const price = {round: {assetId: cat, validUntil: data.catalog.signedPrice.round.validUntil}};
+    data.catalog.signedPricesByAsset = { [cat]: price };
+    api.desk.and.resolveTo(data);
+    const f = TestBed.createComponent(GenerationSolsBatchesComponent);
+    f.detectChanges(); flushMicrotasks();
+    const c = f.componentInstance;
+    c.selectMatch([h('5')], [h('4')]);
+    c.prepare(new Event('submit')); flushMicrotasks();
+    expect(api.prepare.calls.mostRecent().args[2].signedPrice).toEqual(price);
+    c.operation.set(null);
+    data.catalog.signedPricesByAsset = {};
+    c.prepare(new Event('submit')); flushMicrotasks();
+    expect(api.prepare.calls.count()).toBe(1);
+    expect(c.error()).toContain('fresh signed price');
+    f.destroy();
   }));
 
   it('blocks duplicate preparation and exposes expiry reconciliation without repricing',fakeAsync(()=>{

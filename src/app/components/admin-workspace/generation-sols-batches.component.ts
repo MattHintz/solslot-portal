@@ -13,24 +13,24 @@ import { GenerationOperationStatus,PrimarySolsBatchReview } from '../../services
     @if(pending()){<p class="notice" role="status"><span class="loader" aria-hidden="true"></span>{{pending()}}. The exact original offers are retained.</p>}
     @if(desk();as d){
       @if(!d.catalog?.ready){<p class="notice">Waiting for confirmed primary inventory, a fresh signed price and open operation scopes. No transaction is prepared by these status checks.</p>}
-      @for(match of d.catalog?.suggestedMatches??[];track match.orderIds.join(',')){<p class="notice">A candidate group combines {{match.orderIds.length}} whole offers for {{match.sourceCount}} whole SmartDeeds. Native review still checks each signed minimum.</p><button type="button" (click)="selectMatch(match.orderIds,match.primaryCoinIds)" [disabled]="!!pending() || !!operation() || !current()">Review this suggested group</button>}
+      @for(match of d.catalog?.suggestedMatches??[];track match.orderIds.join(',')){<p class="notice">A candidate group combines {{match.orderIds.length}} whole offers for {{match.sourceCount}} whole SmartDeeds. @if(match.changeAmount){Change of {{match.changeAmount}} payment base units goes back to the buyers.} Native review still checks each signed minimum.</p><button type="button" (click)="selectMatch(match.orderIds,match.primaryCoinIds)" [disabled]="!!pending() || !!operation() || !current()">Review this suggested group</button>}
       <form (submit)="prepare($event)"><fieldset [disabled]="!!pending() || !!operation() || !current()"><legend>Review an exact matching group</legend>
         <h3>Signed orders</h3>@for(order of d.orders;track order.orderId){<label class="choice"><input type="checkbox" [checked]="orderIds().includes(order.orderId)" (change)="toggleOrder(order.orderId,$any($event.target).checked)" />
           <span><strong>{{order.paymentAmount}} payment base units → minimum {{order.solsAmount}} Sols base units</strong><small>{{order.orderId}}</small><small>Destination: {{order.destinationInnerHash}}</small></span></label>}
         @if(!d.orders.length){<p>No unmatched signed offers.</p>}
         <h3>Whole primary SmartDeeds</h3>@for(item of d.catalog?.inventory??[];track item.inventoryId){<label class="choice"><input type="checkbox" [checked]="primaryIds().includes(item.inventoryId)" (change)="togglePrimary(item.inventoryId,$any($event.target).checked)" />
           <span><strong>{{usd(item.subtotalUsdMinor)}} total, including the 1% route fee</strong><small>Collection: {{item.collectionId}}</small><small>Deed: {{item.deedLauncherId}}</small></span></label>}
-        <label class="fee">Maximum network fee (TXCH mojos)<input type="number" name="batchFee" min="0" [max]="maximumFee()" step="1" [(ngModel)]="feeCap" required /></label>
+        <label class="fee">Maximum network fee ({{mainnet ? "XCH" : "TXCH"}} mojos)<input type="number" name="batchFee" min="0" [max]="feeLimit()" step="1" [(ngModel)]="feeCap" required /></label>
         <label class="fee">Independent delivery validators<select name="batchSigners" [(ngModel)]="signerPair"><option value="0,1">Validators 1 and 2</option><option value="0,2">Validators 1 and 3</option><option value="1,2">Validators 2 and 3</option></select></label>
         <p>{{orderIds().length}} whole orders · {{primaryIds().length}} whole SmartDeeds selected. The minimum Sols amounts and recipient addresses cannot be changed by the matcher.</p>
         <button type="submit" [disabled]="!orderIds().length || !primaryIds().length">Prepare this exact batch for review</button>
       </fieldset></form>
       @if(operation();as op){<div class="review"><h3>Saved settlement · {{op.stage}}</h3><p>The source-scoped authorization includes the primary NFTs, reserve custody and original buyer outputs.</p>
-        <dl><dt>Source deeds</dt><dd>{{review()?.primaryCoinIds?.length}}</dd><dt>Buyer orders</dt><dd>{{review()?.orderIds?.length}}</dd><dt>Fee cap</dt><dd>{{op.feeCapMojos}} TXCH mojos</dd><dt>Transaction</dt><dd>{{op.transactionId??'Not submitted'}}</dd><dt>Confirmation</dt><dd>{{op.confirmedHeight?'Block '+op.confirmedHeight:'Pending'}}</dd></dl>
+        <dl><dt>Source deeds</dt><dd>{{review()?.primaryCoinIds?.length}}</dd><dt>Buyer orders</dt><dd>{{review()?.orderIds?.length}}</dd><dt>Fee cap</dt><dd>{{op.feeCapMojos}} {{mainnet ? "XCH" : "TXCH"}} mojos</dd><dt>Transaction</dt><dd>{{op.transactionId??'Not submitted'}}</dd><dt>Confirmation</dt><dd>{{op.confirmedHeight?'Block '+op.confirmedHeight:'Pending'}}</dd></dl>
         <p>Signed price window ends {{review()?.expiresAt! * 1000 | date:'medium'}}. Expiry never replaces this transaction automatically.</p>
         @if(op.errorCode){<p class="notice">{{op.errorCode}} · Check the saved transaction before retrying.</p>}
         <details><summary>Exact settlement evidence</summary><p>{{op.intentHash}}</p><p>Primary inputs: {{review()?.primaryCoinIds?.join(', ')}}</p><p>Reserve outputs: {{review()?.backingCoinIds?.join(', ')}}</p></details>
-        <button type="button" (click)="submit()" [disabled]="!!pending() || !executionEnabled() || op.stage==='CONFIRMED' || op.stage==='EXPIRED_RECONCILED'">{{op.transactionId?'Reconcile the saved transaction':'Submit this reviewed testnet settlement'}}</button>
+        <button type="button" (click)="submit()" [disabled]="!!pending() || !canExecute() || op.stage==='CONFIRMED' || op.stage==='EXPIRED_RECONCILED'">{{op.transactionId?'Reconcile the saved transaction':'Submit this reviewed settlement'}}</button>
         @if(op.stage!=='CONFIRMED' && op.stage!=='EXPIRED_RECONCILED'){<button type="button" (click)="releaseExpired()" [disabled]="!!pending()">Check expiry and return valid offers to matching</button>}
         @if(op.stage==='EXPIRED_RECONCILED'){<p class="notice">The primary node proved this saved transaction cannot execute. Its evidence is preserved. Valid original offers can join a new match.</p><button type="button" (click)="operation.set(null)">Review a new matching group</button>}
       </div>}
@@ -40,6 +40,9 @@ import { GenerationOperationStatus,PrimarySolsBatchReview } from '../../services
 export class GenerationSolsBatchesComponent implements OnInit {
   private readonly api=inject(GenerationSolsBatchesService);readonly refresh=inject(AdminStatusRefresh);
   readonly maximumFee=input('0');readonly executionEnabled=input(false);
+  get mainnet(){return this.api.network==='mainnet';}
+  feeLimit(){return this.mainnet ? this.desk()?.maximumFeeMojos ?? '0' : this.maximumFee();}
+  canExecute(){return this.mainnet ? this.desk()?.executionEnabled === true : this.executionEnabled();}
   readonly desk=signal<BatchDesk|null>(null);readonly operation=signal<GenerationOperationStatus|null>(null);
   readonly orderIds=signal<string[]>([]);readonly primaryIds=signal<string[]>([]);readonly pending=signal('');readonly error=signal('');
   feeCap=0;signerPair='0,1';
@@ -53,11 +56,18 @@ export class GenerationSolsBatchesComponent implements OnInit {
   open(op:GenerationOperationStatus){this.operation.set(structuredClone(op));this.error.set('');}
   async prepare(event:Event){event.preventDefault();const d=this.desk(),c=d?.catalog;if(this.pending()||!d||!c||!this.current())return;
     this.pending.set('Checking sources and independent validator approvals');this.error.set('');
-    try{if(!Number.isSafeInteger(this.feeCap)||this.feeCap<0||this.feeCap>Number(this.maximumFee()))throw new Error('Review a fee cap within the approved limit.');
-      const expiry=Math.min(c.signedPrice.round.validUntil,...d.orders.filter(o=>this.orderIds().includes(o.orderId)&&o.expiresAt!==null).map(o=>o.expiresAt!));
+    try{if(!Number.isSafeInteger(this.feeCap)||this.feeCap<0||this.feeCap>Number(this.feeLimit()))throw new Error('Review a fee cap within the approved limit.');
+      const selected = d.orders.filter(order => this.orderIds().includes(order.orderId));
+      const assets = new Set(selected.map(order => order.paymentAsset ?? null));
+      if (assets.size !== 1 || selected.length !== this.orderIds().length) throw new Error('Select confirmed orders paying with the same asset.');
+      const asset = selected[0].paymentAsset ?? '0x' + '00'.repeat(32);
+      const price = c.signedPricesByAsset ? c.signedPricesByAsset[asset] : c.signedPrice;
+      if (!price || price.round.assetId !== asset || price.round.validUntil <= Date.now()/1000)
+        throw new Error('Wait for a fresh signed price for the selected payment asset.');
+      const expiry=Math.min(price.round.validUntil,...selected.filter(o=>o.expiresAt!==null).map(o=>o.expiresAt!));
       if(!['0,1','0,2','1,2'].includes(this.signerPair))throw new Error('Choose two distinct delivery validators.');
       this.operation.set(await this.api.prepare(d.generationId,this.orderIds(),{generationId:d.generationId,anchorHash:c.anchorHash,
-        primaryCoinIds:this.primaryIds(),signedPrice:c.signedPrice,expiresAt:expiry,signerIndices:this.signerPair.split(',').map(Number),registryCoinId:c.registryCoinId,poolCoinId:c.poolCoinId,statutesCoinId:c.statutesCoinId},this.feeCap));
+        primaryCoinIds:this.primaryIds(),signedPrice:price,expiresAt:expiry,signerIndices:this.signerPair.split(',').map(Number),registryCoinId:c.registryCoinId,poolCoinId:c.poolCoinId,statutesCoinId:c.statutesCoinId},this.feeCap));
     }catch(e){this.error.set(e instanceof Error?e.message:'Preparation status is uncertain. Check saved batches before retrying.');}finally{this.pending.set('');void this.refresh.refresh();}}
   async submit(){const op=this.operation();if(!op||this.pending()||!this.executionEnabled()||op.stage==='CONFIRMED'||op.stage==='EXPIRED_RECONCILED')return;
     this.pending.set(op.transactionId?'Reconciling the saved transaction':'Submitting the exact reviewed settlement');this.error.set('');
