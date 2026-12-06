@@ -1,4 +1,5 @@
 import { MAINNET_RECOVERY_DRILL } from './recovery-drill-mainnet.fixture';
+import { NATIVE_RECOVERY_DRILL } from './recovery-drill-native.fixture';
 import { TestBed } from '@angular/core/testing';
 import { getBytes } from 'ethers';
 
@@ -34,7 +35,7 @@ describe('AdminRecoveryKitService signing boundaries', () => {
 
   afterEach(() => service.clear());
 
-  for (const fixture of [...RECOVERY_DRILL_API_FIXTURES, MAINNET_RECOVERY_DRILL]) {
+  for (const fixture of [...RECOVERY_DRILL_API_FIXTURES, MAINNET_RECOVERY_DRILL, NATIVE_RECOVERY_DRILL]) {
     it(`signs the API-derived restore drill for slot ${fixture.payload['slot']} and revision ${fixture.payload['revision']}`, async () => {
       const challenge = structuredClone(fixture.challenge);
       await service.signDrill(challenge);
@@ -42,6 +43,14 @@ describe('AdminRecoveryKitService signing boundaries', () => {
       expect(guardianSign).toHaveBeenCalledTimes(1);
     });
   }
+
+  it('rejects a native daily key substitution before either recovery key signs', async () => {
+    const challenge = structuredClone(NATIVE_RECOVERY_DRILL.challenge);
+    challenge.evmTypedData.message.dailyWallet = 'chia_bls:0x' + '97'.repeat(48);
+    await expectAsync(service.signDrill(challenge)).toBeRejected();
+    expect(blsSign).not.toHaveBeenCalled();
+    expect(guardianSign).not.toHaveBeenCalled();
+  });
 
   for (const mutation of ['chain', 'version', 'digest']) {
     it(`rejects mainnet recovery ${mutation} drift before signing`, async () => {

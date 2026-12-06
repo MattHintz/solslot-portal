@@ -16,10 +16,21 @@
   <p>Open WalletConnect in your wallet. Scan or paste the link there and check the Solslot name. Keep the link private.</p>
   <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
 
-@if(isOperational()){<solslot-confirmed-approvals/>} @else {
+@if(isOperational()){<solslot-confirmed-approvals/>}
+@else if(recoveryMode(); as mode) {
+  @defer {
+    <solslot-founder-recovery
+      [wallet]="mode === 'setup' ? workspace()?.session?.wallet ?? '' : ''"
+      [slot]="mode === 'setup' ? workspace()?.session?.slot ?? 0 : 0"
+      (close)="recoveryMode.set(null)" />
+  } @loading {
+    <p role="status">Opening founder recovery…</p>
+  }
+} @else {
 <span class="eyebrow">Solslot · Chia mainnet</span><h1>Founding administrator enrollment</h1>
 @if (error()) {<p role="alert">{{error()}}</p>}
 @if (message()) {<p role="status">{{message()}}</p>}
+<button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="recoveryMode.set('verify')">Verify a recovery kit</button>
 @if (!ready()) {<p role="status">{{publicStatus() ? 'Enrollment is closed.' : 'Checking enrollment availability.'}} No wallet action is needed.</p>}
 @else if (!workspace() || enrollmentToken() || ownerToken() || workspace()?.session?.setup) {
   @if (ownerToken()) {<p>Claim your private owner invitation and choose your daily administrator wallet.</p><label>Your name <input [(ngModel)]="ownerName" autocomplete="name"></label>}
@@ -66,6 +77,7 @@
        } @else { <button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('walletconnect')">Confirm destination with Base WalletConnect</button> @for(w of wallets();track w.provider){<button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('base', w)">Confirm destination with {{w.label}}</button>} }
     }
   </section>
+  <button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="recoveryMode.set('setup')">Set up founder recovery</button>
   <button (click)="refreshStatus()">Check enrollment</button> <button (click)="logout()">Sign out</button>
 }
 }</section></main>

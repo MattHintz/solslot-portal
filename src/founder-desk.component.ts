@@ -9,13 +9,15 @@ import { NativeFounderWallet, NativeWalletApp, nativeWalletId, mainnetDigest } f
 import { FounderAllocation, PreparedFounderAllocation, ResumeChallenge, TypedAction } from './app/services/admin-launch.service';
 import { generationAllocationMatches } from './app/utils/founder-allocation-review';
 import { environment } from './environments/environment';
+import { FounderRecovery } from './founder-recovery.component';
 
 @Component({
-  selector: 'solslot-founders', standalone: true, imports: [FormsModule,ConfirmedAdmin], providers: [AdminStatusRefresh],
+  selector: 'solslot-founders', standalone: true, imports: [FormsModule,ConfirmedAdmin,FounderRecovery], providers: [AdminStatusRefresh],
   templateUrl: './founders.html', styleUrl:'./founder-desk.component.scss'
 })
 export class FounderDesk extends GenesisComponent {
   readonly isOperational=signal(location.hash==='#approvals');
+  readonly recoveryMode = signal<'setup' | 'verify' | null>(null);
   private founderInitialized=false;
   override async ngOnInit(){if(!this.isOperational()&&!this.founderInitialized){this.founderInitialized=true;await super.ngOnInit();}}
   readonly wallets = signal<BrowserWallet[]>([]);
@@ -42,6 +44,7 @@ export class FounderDesk extends GenesisComponent {
       }
       this.native.reset();
       this.remote.reset();
+      this.recoveryMode.set(null);
       this.isOperational.set(window.location.hash === '#approvals');
       if (!this.isOperational()) void this.ngOnInit();
     };

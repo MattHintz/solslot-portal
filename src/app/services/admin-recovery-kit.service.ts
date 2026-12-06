@@ -112,8 +112,10 @@ export class AdminRecoveryKitService {
     const snapshot = structuredClone(challenge);
     const guardian = this.requireGuardian();
     const key = this.requireBlsKey();
-    validateDrillTypedData(snapshot, guardian.address, this.requireBlsPublicKey());
     const localDigest = validateRecoveryDrill(snapshot, this.requireBlsPublicKey());
+    if (getAddress(String(snapshot.evmTypedData.message['evmGuardian'])) !== getAddress(guardian.address)) {
+      throw new Error('The recovery test does not match the unlocked guardian.');
+    }
     if (snapshot.expiresAt <= Math.floor(Date.now() / 1000)) {
       throw new Error('This recovery test has expired. Prepare a new one.');
     }
@@ -242,63 +244,6 @@ export interface AdminRecoveryPublicIdentity {
 
 export interface AdminRecoverySecret extends AdminRecoveryPublicIdentity {
   mnemonic: string;
-}
-
-function validateDrillTypedData(
-  challenge: RecoveryDrillChallenge,
-  expectedGuardian: string,
-  expectedBlsPublicKey: string,
-): void {
-  const typedData = challenge.evmTypedData;
-  const expectedDomain = {
-    name: 'Solslot Admin Recovery',
-    version: typedData.domain.version === '2' && typedData.domain.chainId === 8453 ? '2' : '1',
-    chainId: typedData.domain.version === '2' && typedData.domain.chainId === 8453 ? 8453 : 84532,
-  };
-  const expectedDomainFields = [
-    { name: 'name', type: 'string' },
-    { name: 'version', type: 'string' },
-    { name: 'chainId', type: 'uint256' },
-  ];
-  const expectedFields = [
-    { name: 'ceremonyId', type: 'bytes32' },
-    { name: 'slot', type: 'uint8' },
-    { name: 'dailyWallet', type: 'address' },
-    { name: 'evmGuardian', type: 'address' },
-    { name: 'recoveryBlsCommitment', type: 'bytes32' },
-    { name: 'revision', type: 'uint64' },
-    { name: 'nonce', type: 'bytes32' },
-    { name: 'expiresAt', type: 'uint64' },
-  ];
-  if (
-    challenge.recoveryBlsPath !== ADMIN_RECOVERY_BLS_PATH_LABEL ||
-    challenge.recoveryEvmPath !== ADMIN_RECOVERY_EVM_PATH ||
-    typedData.primaryType !== 'SolslotAdminRecoveryDrill' ||
-    !sameJson(typedData.domain, expectedDomain) ||
-    !sameJson(typedData.types['EIP712Domain'], expectedDomainFields) ||
-    !sameJson(typedData.types['SolslotAdminRecoveryDrill'], expectedFields) ||
-    Object.keys(typedData.types).sort().join(',') !==
-      ['EIP712Domain', 'SolslotAdminRecoveryDrill'].sort().join(',') ||
-    getAddress(String(typedData.message['evmGuardian'])) !== getAddress(expectedGuardian) ||
-    String(typedData.message['recoveryBlsCommitment']).toLowerCase() !==
-      keccak256(getBytes(expectedBlsPublicKey)).toLowerCase() ||
-    !isBytes32(String(typedData.message['ceremonyId'])) ||
-    !isBytes32(String(typedData.message['recoveryBlsCommitment'])) ||
-    !isBytes32(String(typedData.message['nonce'])) ||
-    Number(typedData.message['expiresAt']) !== challenge.expiresAt ||
-    Number(typedData.message['revision']) !== challenge.revision ||
-    !Number.isInteger(Number(typedData.message['slot'])) ||
-    TypedDataEncoder.hash(
-      typedData.domain,
-      { SolslotAdminRecoveryDrill: expectedFields },
-      typedData.message,
-    ).length !== 66
-  ) {
-    throw new Error('Refusing an altered administrator recovery drill.');
-  }
-  if (!/^0x[0-9a-f]{96}$/i.test(expectedBlsPublicKey)) {
-    throw new Error('The unlocked recovery BLS key is invalid.');
-  }
 }
 
 function validateLostKeyTypedData(
