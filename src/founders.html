@@ -17,11 +17,12 @@
   <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
 
 @if(isOperational()){<solslot-confirmed-approvals/>}
-@else if(recoveryMode(); as mode) {
+@else if(recoveryMode() === 'verify' || (recoveryMode() === 'setup' && workspace()?.session?.wallet)) {
   @defer {
     <solslot-founder-recovery
-      [wallet]="mode === 'setup' ? workspace()?.session?.wallet ?? '' : ''"
-      [slot]="mode === 'setup' ? workspace()?.session?.slot ?? 0 : 0"
+      [wallet]="recoveryMode() === 'setup' ? workspace()?.session?.wallet ?? '' : ''"
+      [slot]="recoveryMode() === 'setup' ? workspace()?.session?.slot ?? 0 : 0"
+      (signIn)="generationSessionExpired()"
       (close)="recoveryMode.set(null)" />
   } @loading {
     <p role="status">Opening founder recovery…</p>
@@ -77,7 +78,7 @@
        } @else { <button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('walletconnect')">Confirm destination with Base WalletConnect</button> @for(w of wallets();track w.provider){<button type="button" [disabled]="allocationBusy()" (click)="confirmAllocation('base', w)">Confirm destination with {{w.label}}</button>} }
     }
   </section>
-  <button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="recoveryMode.set('setup')">Set up founder recovery</button>
+  <button type="button" class="btn btn--ghost" [disabled]="!!pending()" (click)="recoveryMode.set('setup')">Founder recovery · set up or resume</button>
   <button (click)="refreshStatus()">Check enrollment</button> <button (click)="logout()">Sign out</button>
 }
 }</section></main>
