@@ -1,7 +1,9 @@
 <section aria-label="Founder recovery">
   <h2>Founder recovery</h2>
   @if(error()) { <p role="alert">{{error()}}</p> }
-  @if(!wallet()) {
+  @if(loginRequired()) {
+    <button type="button" (click)="signIn.emit()">Sign back in</button>
+  } @else if(!wallet()) {
     <h3>Verify your offline copy on a second device</h3>
     @if(proofText()) {
       <label>Restore proof
@@ -23,6 +25,7 @@
     <p role="status">Your recovery test is recorded. {{status()?.completedFounders}} of 3 founders completed recovery.</p>
     <button type="button" [disabled]="busy()" (click)="refresh()">Check founder progress</button>
   } @else if(packageText()) {
+    <p>Complete this check by {{deadline()}}. If your wallet login expires, sign back in and paste the proof from your second device.</p>
     <label>Recovery test package
       <textarea readonly [value]="packageText()" rows="4" spellcheck="false"></textarea>
     </label>
@@ -33,6 +36,12 @@
     </label>
     <button type="button" [disabled]="busy() || !incomingProof" (click)="complete()">Save verified recovery</button>
     <button type="button" [disabled]="busy()" (click)="refresh()">Check saved status</button>
+  } @else if(reuseWords) {
+    <label>Words from your existing Solslot founder recovery kit
+      <input type="password" [(ngModel)]="confirmation" autocomplete="off" spellcheck="false">
+    </label>
+    <label><input type="checkbox" [(ngModel)]="offlineCopy"> I have my offline copy</label>
+    <button type="button" [disabled]="busy() || !offlineCopy || !confirmation" (click)="makeChallenge()">Prepare a new check with this kit</button>
   } @else if(phrase()) {
     <p>Write these new recovery words offline. Use the words made here. Keep your Sage and Base wallet recovery phrases private.</p>
     <p class="recovery-words">{{phrase()}}</p>
@@ -42,6 +51,13 @@
     <label><input [(ngModel)]="offlineCopy" type="checkbox"> I checked my offline copy</label>
     <button type="button" [disabled]="busy() || !offlineCopy" (click)="makeChallenge()">Prepare second-device check</button>
   } @else {
+    <details><summary>Continue with an existing recovery kit</summary>
+      <label>Paste your saved recovery test package
+        <textarea [(ngModel)]="incomingPackage" rows="4" spellcheck="false"></textarea>
+      </label>
+      <button type="button" [disabled]="busy() || !incomingPackage" (click)="resumePackage(incomingPackage)">Resume verification</button>
+      <button type="button" [disabled]="busy()" (click)="reuseWords = true">Continue with my offline kit words</button>
+    </details>
     <p>Create a separate recovery kit and verify the offline copy on a second device. Your enrolled wallet stays your daily sign-in wallet.</p>
     <button type="button" [disabled]="busy()" (click)="makeKit()">Create recovery kit</button>
     <button type="button" [disabled]="busy()" (click)="refresh()">Check saved status</button>
