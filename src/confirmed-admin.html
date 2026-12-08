@@ -8,14 +8,26 @@
   @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
 } @else {
   <p>Signed in as administrator {{seat()}}.</p>
-  <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
-  @if(showBatches()){<solslot-generation-sols-batches /> }
+  @if(!valuation){
+    <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
+    @if(showBatches()){<solslot-generation-sols-batches /> }
+  }
   @if(pairedSeat()){<button type="button" [disabled]="busy()" (click)="repairPair()">Pair my Base wallet again</button>}
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="refresh()">Check saved approvals</button><button type="button" (click)="logout()">Sign out</button></div>
   @for(r of rows();track r.packageId){<article><h2>{{label(r)}}</h2><p>{{r.signatures.length}} of 2 approvals recorded.</p>
   <button type="button" [disabled]="busy()" (click)="chosen.set(r)">Review this action</button></article>}
-  @empty {<p>No saved approvals are available.</p>}
+  @empty {
+    @if(canPrepareValuation()){
+      <button type="button" [disabled]="busy()" (click)="prepareValuation()">Prepare Sunnymeade approval</button>
+    } @else {
+      <p>No saved approvals are available.</p>
+    }
+  }
   @if(chosen();as r){<section aria-label="Selected approval"><h2>{{label(r)}}</h2>
+    @if(valuation){
+      <p>Publish an $87,000 collection valuation and an $87,000 reserve cap for holder voting. This uses the $870 full settlement amount for each of 100 funded SmartDeeds.</p>
+      <p>The proposed valuation runs from December 16 at 9 a.m. through December 17 at 9 a.m. Chicago time. Voting lasts 72 hours from the confirmed opening. Your administrator approval costs zero and locks zero SGT. A holder must separately sponsor the opening.</p>
+    }
     <p>Maximum network fee for this action: {{r.feeCapMojos}} mojos. Your administrator identity remains in its vault.</p>
     <p>Package <code>{{r.packageId}}</code></p>
     <details open><summary>Exact reviewed terms</summary><pre>{{details(r)}}</pre></details>

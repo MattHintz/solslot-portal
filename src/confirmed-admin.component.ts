@@ -17,6 +17,11 @@ import {GenerationSolsBatchesService, MAINNET_BATCH_ADMIN} from './app/services/
 import {governedBillLabel} from './app/utils/generation-governed-bill';
 
 type Auth={wallet:string;key:string;slot:number;token:string;expires:number;remote:boolean};
+type ValuationConfig={
+  proposalId:string;
+  requestDigest:string;
+  request:Pick<GenerationConsentReview['request'],'coadministratorSlot'>;
+};
 const now=()=>Math.floor(Date.now()/1000);
 const check=(ok:unknown)=>{if(!ok)throw new Error('This review or wallet changed. Refresh your saved approvals before signing.');};
 export function operationalPins():ConfirmedAdminPins|null{
@@ -42,6 +47,7 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
 export class ConfirmedAdmin {
   readonly remote=inject(MainnetBaseWalletConnect);readonly native=inject(NativeFounderWallet);readonly evm=inject(EvmWalletService);
   readonly config=operationalPins;readonly busy=signal(false);readonly error=signal('');readonly notice=signal('');readonly wallets=signal<BrowserWallet[]>([]);
+  readonly valuation=(pins as {valuation?:ValuationConfig}).valuation;
   readonly rows=signal<GenerationConsentReview[]>([]);readonly chosen=signal<GenerationConsentReview|null>(null);
   readonly seat=signal<number|null>(null);
   readonly showBatches=signal(false);
@@ -51,7 +57,9 @@ export class ConfirmedAdmin {
   constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.logout());}
   private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
     const headers=s?new HttpHeaders({Authorization:'Bearer '+s.token}):undefined;
-    return await firstValueFrom(this.http.request<any>(method,environment.faucetApi+path,{body,headers}).pipe(timeout(25_000)));
+    const scopedPath=this.valuation ? environment.faucetApi+'/valuation'+path : environment.faucetApi+path;
+    const deadline=path.endsWith('/collection-valuation/prepare') ? 70_000 : 25_000;
+    return await firstValueFrom(this.http.request<any>(method,scopedPath,{body,headers}).pipe(timeout(deadline)));
   }
   private selected(s?:Auth){
     check(s&&this.session===s&&s.expires>now()&&this.config());return s!;
@@ -92,8 +100,26 @@ export class ConfirmedAdmin {
   private async refreshRows(s:Auth){
     this.selected(s);const v=await this.request('GET','/admin/generation/consents',null,s);this.selected(s);
     check(v.network==='mainnet'&&v.generationId===this.config()!.generation&&Array.isArray(v.reviews)&&v.reviews.length<=50);
-    this.rows.set(v.reviews.map((r:GenerationConsentReview)=>validateSelectedConsent(r,this.config()!)));this.chosen.set(null);
+    this.rows.set(v.reviews.map((r:GenerationConsentReview)=>this.review(r)));this.chosen.set(null);
   }
+  private review(source:GenerationConsentReview) {
+    const reviewed=validateSelectedConsent(source,this.config()!);
+    if(this.valuation)check(reviewed.proposalId===this.valuation.proposalId &&
+      reviewed.requestDigest===this.valuation.requestDigest && reviewed.proposal?.kind==='STATUTES');
+    return reviewed;
+  }
+  canPrepareValuation() {
+    const s=this.session;
+    return !!this.valuation && !!s && s.expires>now() &&
+      (s.slot===0 || s.slot===this.valuation.request.coadministratorSlot) && !this.rows().length;
+  }
+  async prepareValuation(){await this.run(async()=>{
+    const s=this.selected(this.session);
+    check(this.canPrepareValuation());
+    const saved=this.review(await this.request('POST','/admin/generation/consents/collection-valuation/prepare',this.valuation!.request,s));
+    this.selected(s);
+    this.rows.set([saved]);this.chosen.set(saved);
+  });}
   pairedSeat(){return this.session?.remote===true;}
   async repairPair(){await this.run(async()=>{
     const s=this.selected(this.session);if(!s.remote)throw new Error('Sign in with your enrolled wallet.');
@@ -104,7 +130,7 @@ export class ConfirmedAdmin {
     this.remote.assertAccount(s.wallet);this.notice.set('Your Base wallet is connected. Reopen your saved review when ready.');
   });}
   async refresh(){await this.run(()=>this.refreshRows(this.selected(this.session)));}
-  label(r:GenerationConsentReview){return r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
+  label(r:GenerationConsentReview){return this.valuation?'1212 Sunnymeade valuation':r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
   myChallenge(r:GenerationConsentReview){return r.challenges.find(c=>c.slot===this.session?.slot&&c.publicKey===this.session?.key);}
   details(r:GenerationConsentReview){return JSON.stringify(r.request,null,2);}
   canSign(r:GenerationConsentReview){const s=this.session;return !!s && s.expires>now() && r.expiresAt>now() && r.stage==='AWAITING_APPROVALS' &&
@@ -113,7 +139,7 @@ export class ConfirmedAdmin {
   async sign(){await this.run(async()=>{
     const p=this.config(),s=this.selected(this.session),selected=this.chosen();check(p&&selected&&this.canSign(selected));
     const path='/admin/generation/consents/'+selected!.packageId;
-    const r=validateSelectedConsent(await this.request('GET',path,null,s),p!);this.selected(s);
+    const r=this.review(await this.request('GET',path,null,s));this.selected(s);
     check(this.canSign(r)&&canonicalConsent(r)===canonicalConsent(selected));
     const c=r.challenges.find(c=>c.slot===s.slot)!;let signature:string;
     if(s.wallet.startsWith('chia_bls:')){
@@ -123,7 +149,7 @@ export class ConfirmedAdmin {
     }else{check(this.evm.address()?.toLowerCase()===s.wallet);if(s.remote)this.remote.assertAccount(s.wallet);
       signature=await this.evm.signAuthorityV3ChiaAction(c.typedData,{coinId:c.coinId,delegatedPuzzleHash:c.delegatedPuzzleHash,compressedPubkey:c.publicKey});}
     this.selected(s);check(this.canSign(r));
-    const saved=validateSelectedConsent(await this.request('POST',path+'/sign',{signature},s),p!);this.selected(s);
+    const saved=this.review(await this.request('POST',path+'/sign',{signature},s));this.selected(s);
     check(saved.packageId===r.packageId&&saved.requestDigest===r.requestDigest&&saved.signatures.some(v=>v.slot===s.slot));
     this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.chosen.set(saved);this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
   });}
