@@ -1,12 +1,20 @@
-<section aria-labelledby="confirmed-action"><span class="eyebrow">Chia mainnet · After genesis</span><h1 id="confirmed-action">Administrator approvals</h1>
-<p>Review saved proposals and sign with the wallet enrolled for your seat.</p>
+<section aria-labelledby="confirmed-action"><span class="eyebrow">Chia mainnet · After genesis</span><h1 id="confirmed-action">{{holderDesk()?'Sunnymeade holder committee':'Administrator approvals'}}</h1>
+@if(holderDesk()){<p>Sign in with the enrolled wallet that controls your Mainnet SGT custody vault.</p>}
+@else{<p>Review saved proposals and sign with the wallet enrolled for your seat.</p>}
 @if(!config()){<p role="status">Approvals open after genesis confirms on Chia. No signature is needed yet.</p>}
 @else if(seat()===null){
+  @if(valuation && linkedPackage && !holderDesk()){<p>Sign in with your enrolled administrator wallet to return to this Sunnymeade review.</p>}
   <p>Signing in costs zero and approves no proposal. Sage supports signing the Chia identity transaction. Chia Blockchain can be used for founder enrollment and receiving-vault confirmation.</p>
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
   <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
   @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
 } @else {
+  @if(holderDesk()){
+    <button type="button" (click)="logout()">Sign out of holder review</button>
+    @if(holderScope();as scope){
+      <solslot-mainnet-holder-desk [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
+    }@else{<p>Open the holder link from the saved Sunnymeade publication to review the exact proposal.</p>}
+  } @else{
   <p>Signed in as administrator {{seat()}}.</p>
   @if(!valuation){
     <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
@@ -15,7 +23,7 @@
   @if(pairedSeat()){<button type="button" [disabled]="busy()" (click)="repairPair()">Pair my Base wallet again</button>}
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="refresh()">Check saved approvals</button><button type="button" (click)="logout()">Sign out</button></div>
   @for(r of rows();track r.packageId){<article><h2>{{label(r)}}</h2><p>{{r.signatures.length}} of 2 approvals recorded.</p>
-  <button type="button" [disabled]="busy()" (click)="chosen.set(r)">Review this action</button></article>}
+  <button type="button" [disabled]="busy()" (click)="selectReview(r)">Review this action</button></article>}
   @empty {
     @if(canPrepareValuation()){
       <button type="button" [disabled]="busy()" (click)="prepareValuation()">Prepare Sunnymeade approval</button>
@@ -30,11 +38,48 @@
     }
     <p>Maximum network fee for this action: {{r.feeCapMojos}} mojos. Your administrator identity remains in its vault.</p>
     <p>Package <code>{{r.packageId}}</code></p>
+    @if(valuation){<a [href]="reviewLink(r)">Link to this Sunnymeade review</a>}
     <details open><summary>Exact reviewed terms</summary><pre>{{details(r)}}</pre></details>
     @if(myChallenge(r);as c){<details><summary>Compare the wallet message</summary><p>Identity coin <code>{{c.coinId}}</code></p><p>Delegated puzzle hash <code>{{c.delegatedPuzzleHash}}</code></p></details>}
     @if(canSign(r)){<button type="button" [disabled]="busy()" (click)="sign()">{{signLabel()}}</button>}
     @else {<p role="status">This review no longer needs a signature from your seat. Check saved approvals for updates.</p>}
+    @if(valuation){
+      <section aria-labelledby="holder-opening-heading" [attr.aria-busy]="openingBusy()">
+        <h3 id="holder-opening-heading">Holder sponsorship and vote</h3>
+        @if(openingBusy()){<p role="status">Checking the Sunnymeade proposal on Chia Mainnet…</p>}
+        @if(openingError()){<p role="alert">{{openingError()}}</p>}
+        @if(opening();as status){
+          @switch(status.stage){
+            @case('AWAITING_APPROVALS'){<p>Holder sponsorship becomes available after both administrator approvals are recorded.</p>}
+            @case('APPROVAL_EXPIRED'){<p>The publication approval expired. A current administrator review is required before sponsorship.</p>}
+            @case('READY_FOR_SPONSOR'){<p>Both administrators approved publication. Eligible holders can now select and authorize their SGT for the opening. The 72-hour clock starts when Chia confirms the sponsored opening.</p>}
+            @case('OTHER_VOTE_ACTIVE'){<p>A different proposal is active. Check again after that vote closes.</p>}
+            @case('INPUTS_CHANGED'){<p>The confirmed Mainnet inputs have changed since this approval. The administrator must review the current inputs.</p>}
+            @case('OPENING_BLOCKED'){<p>The current governance state or valuation window prevents this opening.</p>}
+            @case('CONFIRMING_OPENING'){<p>The opening is on chain. The vote deadline will appear when its timestamp is confirmed.</p>}
+            @case('VOTING'){<p>The Sunnymeade holder vote is open.</p>}
+            @case('AWAITING_FINALIZATION'){<p>The voting window has ended. Finalization is pending on Chia.</p>}
+            @case('CLOSED'){<p>{{status.approved ? 'The vote closed with approval.' : 'The vote closed without approval.'}}</p>}
+          }
+          @if(status.openedAt!==null){<p>Opened {{status.openedAt*1000 | date:'medium':'UTC'}} UTC. Voting deadline {{status.votingClosesAt!*1000 | date:'medium':'UTC'}} UTC.</p>}
+          @if(status.yesWeight!==null){<p>{{status.yesWeight}} SGT voted yes. {{status.requiredVotes}} SGT are required from {{status.eligibleSupply}} eligible SGT.</p>}
+          @if(status.stage==='READY_FOR_SPONSOR' || status.stage==='VOTING'){
+            <a [href]="reviewLink(r).replace('#approvals','#committee')">Open the Sunnymeade holder committee</a>
+          }
+          @if(status.sponsorHandoff;as handoff){
+            <p>The opening requires at least {{handoff.minimumEligibleSgt}} eligible SGT. The reviewed fee ceiling is {{handoff.feeCapMojos}} mojos.</p>
+            <details><summary>View unsigned handoff for the operator</summary>
+              <p>Share these identifiers with the operator to prepare the holder’s separate wallet review.</p>
+              <pre>{{handoffText(handoff)}}</pre>
+            </details>
+          }
+          <p>Checked {{status.checkedAt*1000 | date:'medium':'UTC'}} UTC.</p>
+        }
+        <button type="button" [disabled]="busy() || openingBusy()" (click)="refreshOpening()">Check holder vote status</button>
+      </section>
+    }
   </section>}
+  }
 }
 @if(busy()){<p role="status" aria-live="polite">Checking your mainnet review…</p>}
 @if(error()){<p role="alert">{{error()}}</p>}@if(notice()){<p role="status">{{notice()}}</p>}

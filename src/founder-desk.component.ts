@@ -9,6 +9,7 @@ import { NativeFounderWallet, NativeWalletApp, nativeWalletId, mainnetDigest } f
 import { FounderAllocation, PreparedFounderAllocation, ResumeChallenge, TypedAction } from './app/services/admin-launch.service';
 import { generationAllocationMatches } from './app/utils/founder-allocation-review';
 import { environment } from './environments/environment';
+import { pins } from './environments/founder-build-pins';
 import { FounderRecovery } from './founder-recovery.component';
 
 @Component({
@@ -16,7 +17,9 @@ import { FounderRecovery } from './founder-recovery.component';
   templateUrl: './founders.html', styleUrl:'./founder-desk.component.scss'
 })
 export class FounderDesk extends GenesisComponent {
-  readonly isOperational=signal(location.hash==='#approvals');
+  readonly hasHolderLink=!!(pins as {valuation?:unknown}).valuation && mainnetDigest(new URLSearchParams(location.search).get('review'));
+  readonly holderDesk=signal(location.hash==='#committee');
+  readonly isOperational=signal(this.holderDesk() || location.hash==='#approvals');
   readonly recoveryMode = signal<'setup' | 'verify' | null>(null);
   private founderInitialized=false;
   override async ngOnInit(){if(!this.isOperational()&&!this.founderInitialized){this.founderInitialized=true;await super.ngOnInit();}}
@@ -45,7 +48,8 @@ export class FounderDesk extends GenesisComponent {
       this.native.reset();
       this.remote.reset();
       this.recoveryMode.set(null);
-      this.isOperational.set(window.location.hash === '#approvals');
+      this.holderDesk.set(window.location.hash === '#committee');
+      this.isOperational.set(this.holderDesk() || window.location.hash === '#approvals');
       if (!this.isOperational()) void this.ngOnInit();
     };
     window.addEventListener('hashchange',route);inject(DestroyRef).onDestroy(()=>window.removeEventListener('hashchange',route));

@@ -388,28 +388,29 @@ export class EvmWalletService {
   }
 
   async signGenerationSgt(raw:GenerationSgtRequest,context:GenerationSgtContext,
-    revalidate:()=>Promise<void>):Promise<string> {
+    revalidate:()=>Promise<void>,network:'testnet11'|'mainnet'='testnet11'):Promise<string> {
     raw=snapshotGenerationReview(raw);context=snapshotGenerationReview(context);
     const provider=this.eip1193,address=this.address(),generation=deploymentGeneration();
     if(!provider || !address || context.owner.authType!==3 || address.toLowerCase()!==context.owner.address)
       throw new Error('Connect the reviewed EVM vault owner.');
-    const intent=inspectGenerationSgt(raw,context),typed=intent.vaultTypedData!;
+    const chainId=network==='mainnet'?1:11155111;
+    const intent=inspectGenerationSgt(raw,context,undefined,network),typed=intent.vaultTypedData!;
     const requireCurrent=()=>{
       if(provider!==this.eip1193 || address!==this.address() || generation!==deploymentGeneration())
         throw new Error('The wallet or deployment changed. Review the SGT action again.');
     };
     const beforeSigning=async()=>{
-      requireCurrent();await revalidate();requireCurrent();inspectGenerationSgt(raw,context);
+      requireCurrent();await revalidate();requireCurrent();inspectGenerationSgt(raw,context,undefined,network);
       if(this.connectionKind()!=='walletconnect'){
         const accounts=await provider.request({method:'eth_accounts'});
         const chain=await provider.request({method:'eth_chainId'});
         requireCurrent();
-        if(!Array.isArray(accounts) || String(accounts[0]).toLowerCase()!==context.owner.address || Number(chain)!==11155111)
+        if(!Array.isArray(accounts) || String(accounts[0]).toLowerCase()!==context.owner.address || Number(chain)!==chainId)
           throw new Error('The wallet account or signing network changed. Review the SGT action again.');
       }
     };
-    const signature=await this.signTypedDataOnChain(typed,11155111,beforeSigning);
-    requireCurrent();await revalidate();inspectGenerationSgt(raw,context);
+    const signature=await this.signTypedDataOnChain(typed,chainId,beforeSigning);
+    requireCurrent();await revalidate();inspectGenerationSgt(raw,context,undefined,network);
     const {EIP712Domain:_domain,...types}=typed.types;
     if(verifyTypedData(typed.domain,types,typed.message,signature).toLowerCase()!==context.owner.address)
       throw new Error('The wallet signature does not match the reviewed owner.');

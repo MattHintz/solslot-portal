@@ -1,0 +1,41 @@
+<h2>1212 Sunnymeade holder ballot</h2>
+<p>The proposal sets both the 100-deed collection valuation and reserve cap at $87,000. Each selected SGT coin counts its full amount as a yes vote and stays locked until the vote closes and the stake is released.</p>
+<button type="button" [disabled]="busy()" (click)="load()">Check eligible SGT</button>
+@if(catalog();as c){
+  <h3>{{c.kind==='OPEN_PROPOSAL'?'Sponsor the 72-hour opening':'Vote yes on the open proposal'}}</h3>
+  @if(c.kind==='OPEN_PROPOSAL'){<p>Opening requires at least 10,000 eligible SGT. Each owner must approve the use of their own coins.</p>}
+  @if(c.votingClosesAt!==null){<p>Voting closes {{c.votingClosesAt*1000|date:'medium':'UTC'}} UTC.</p>}
+  <p>Maximum transaction fee {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
+  @for(h of c.holdings;track h.coinId){
+    <label><input type="checkbox" [checked]="coins().includes(h.coinId)" [disabled]="busy()" (change)="toggle(h.coinId,$any($event.target).checked)">
+      {{h.name}} · {{h.amount}} SGT · <code>{{h.coinId}}</code></label>
+  }@empty{<p>No eligible holdings were found for this session.</p>}
+  @if(c.truncated){<p>The service returned a partial holdings list.</p>}
+  @if(c.holdings.length){<p>Selected {{weight()}} SGT.</p>
+    <button type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">Prepare selected SGT for wallet review</button>}
+}
+@if(review();as r){
+  <h3>Saved {{r.kind==='OPEN_PROPOSAL'?'opening sponsorship':'yes vote'}}</h3>
+  <p>{{r.selectedWeight}} SGT · {{r.signatures.length}} of {{r.holders.length}} holder authorizations recorded.
+    Wallet review expires {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
+  <p>Reviewed fee ceiling {{r.feeCapMojos}} mojos. Holder signatures alone do not submit the transaction.</p>
+  @for(row of r.holders;track row.request.sgtCoinId;let i=$index){
+    <h4>{{row.context.holding.current.coin.amount}} SGT</h4>
+    <p>Receiving vault <code>{{row.context.vault.launcherId}}</code> · SGT coin <code>{{row.request.sgtCoinId}}</code></p>
+    @if(canSign(r,i)){
+      @if(row.context.owner.authType===1){<button type="button" [disabled]="busy()" (click)="sign(i)">Review SGT lock in Sage</button>}
+      @else{
+        <p>Use the same EVM account. The SGT custody message uses Ethereum Mainnet (chain 1).</p>
+        @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="sign(i,w)">Review SGT lock in {{w.label}}</button>}
+        @empty{<p>Open this link in a browser with the enrolled EVM wallet extension to approve this SGT lock.</p>}
+      }
+    }
+  }
+  @if(r.stage==='READY'){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
+  @if(r.stage==='EXPIRED'){<p role="status">This holder review has expired.</p>}
+  <a [href]="link(r.packageId)">Link to this holder review</a>
+  <button type="button" [disabled]="busy()" (click)="restore(r.packageId)">Check recorded holder authorizations</button>
+}
+@if(busy()){<p role="status">Checking the holder review…</p>}
+@if(message()){<p role="status">{{message()}}</p>}
+@if(error()){<p role="alert">{{error()}}</p>}
