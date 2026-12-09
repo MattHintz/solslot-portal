@@ -10,7 +10,7 @@ import { reconstructGovernedBill } from './generation-governed-bill';
 
 const hash=(v:unknown):v is string=>typeof v==='string' && /^0x[0-9a-f]{64}$/.test(v) && !/^0x0+$/.test(v);
 const uint=(v:unknown):v is number=>Number.isSafeInteger(v) && (v as number)>=0;
-const check=(v:unknown)=>{if(!v)throw new Error('Holder review does not match the exact Testnet proposal.');};
+const check=(v:unknown)=>{if(!v)throw new Error('The holder review differs from the selected proposal.');};
 const a=(v:string)=>atom(getBytes(v)),t=(v:string)=>atom(toUtf8Bytes(v)),n=(v:number)=>{check(uint(v));return atom(uintAtom(BigInt(v)));};
 
 export function validateHolderCatalog(source:HolderCatalog):HolderCatalog {
@@ -50,14 +50,15 @@ export function validateHolderCatalog(source:HolderCatalog):HolderCatalog {
   return c;
 }
 
-export function validateGenerationBallot(source:GenerationBallotReview):GenerationBallotReview {
+export interface MainnetBallotScope {generation:string; proposal:string; publication:string; feeCapMojos:number;}
+export function validateGenerationBallot(source:GenerationBallotReview, main?:MainnetBallotScope):GenerationBallotReview {
   // Validate each proof separately; 32 legitimate sparse proofs exceed the
   // per-object node budget and must not make an unbounded aggregate clone.
   check(source && Array.isArray(source.holders) && source.holders.length>0 && source.holders.length<=32);
   const {holders,...metadata}=source;
   const r={...snapshotGenerationReview(metadata),holders:holders.map(row=>snapshotGenerationReview(row))};
   const req=r.request;
-  check(r.generationId===deploymentGeneration() && r.network==='testnet11' && hash(r.packageId) && hash(r.requestDigest) &&
+  check(r.generationId===deploymentGeneration() && r.network===(main?'mainnet':'testnet11') && hash(r.packageId) && hash(r.requestDigest) &&
     ['OPEN_PROPOSAL','CAST_VOTE'].includes(r.kind) && ['AWAITING_HOLDER_SIGNATURES','READY','EXPIRED'].includes(r.stage) &&
     uint(r.createdAt) && r.createdAt>0 && uint(r.expiresAt) && r.expiresAt>r.createdAt && r.expiresAt<=r.createdAt+86400 &&
     hash(r.proposalId) && hash(r.snapshotRoot) && uint(r.proposalNonce) && uint(r.eligibleSupply) && r.eligibleSupply>0 && r.eligibleSupply<=1_000_000 &&
@@ -69,19 +70,25 @@ export function validateGenerationBallot(source:GenerationBallotReview):Generati
     Array.isArray(req.selected) && req.selected.length===r.holders.length && new Set(req.selected.map(v=>v.coinId)).size===req.selected.length &&
     new Set(req.selected.map(v=>v.vaultLauncherId)).size===req.selected.length &&
     (r.kind==='OPEN_PROPOSAL'?hash(req.consentPackageId) && r.votingClosesAt===null && r.selectedWeight>=10000:
-      req.consentPackageId===null && uint(r.votingClosesAt) && r.expiresAt===r.votingClosesAt));
+      req.consentPackageId===null && uint(r.votingClosesAt) && (main?r.expiresAt<=r.votingClosesAt:r.expiresAt===r.votingClosesAt)));
+  if(main)check(environment.chiaNetwork==='mainnet' && main.generation===r.generationId && main.proposal===r.proposalId &&
+    hash(main.publication) && r.proposal.kind==='STATUTES' && r.proposal.statutes?.recordKind==='COLLECTION' &&
+    r.proposal.statutes.record[1]===87_000_000_000 && r.proposal.statutes.record[2]===87_000_000_000 && r.votingSeconds===259200 &&
+    (r.kind!=='OPEN_PROPOSAL' || req.consentPackageId===main.publication) && uint(main.feeCapMojos) && req.feeCapMojos===main.feeCapMojos);
   const p=r.proposal,bill=reconstructGovernedBill(p,environment.solslotProtocol.generationHolderBindings.reserveOwner);
-  check(bill.hash===p.billHash && list([t('HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.proposalNonce),bill,
-    list([a(r.snapshotRoot),n(r.eligibleSupply),n(1_000_000)])]).hash===r.proposalId);
+  check(bill.hash===p.billHash && list([t(main?'HOLDER_PROPOSAL_V2':'HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.proposalNonce),bill,
+    list([a(r.snapshotRoot),n(r.eligibleSupply),n(1_000_000)]),...(main?[n(r.votingSeconds!)]:[])]).hash===r.proposalId);
   const frozen=environment.solslotProtocol.generationHolderBindings;
-  check(environment.solslotProtocol.generationBindingsVerified && Object.keys(frozen).length===6 && Object.values(frozen).every(hash));
+  if(!main)check(environment.solslotProtocol.generationBindingsVerified && Object.keys(frozen).length===6 && Object.values(frozen).every(hash));
   let weight=0;
   r.holders.forEach((row,i)=>{
     const c=row.context,w=row.request,selected=req.selected[i];
-    check(canonicalConsent(c.bindings)===canonicalConsent(frozen) && c.selection.action==='LOCK' && c.selection.proposalId===r.proposalId &&
+    // Mainnet rebuilds every selected coin, custody puzzle and 256-level membership proof
+    // against the snapshot committed to the build-pinned 72-hour proposal above.
+    check((main?c.network==='mainnet':canonicalConsent(c.bindings)===canonicalConsent(frozen)) && c.selection.action==='LOCK' && c.selection.proposalId===r.proposalId &&
       c.selection.snapshotRoot===r.snapshotRoot && c.selection.eligibleSupply===r.eligibleSupply && c.selection.votingClosesAt===r.votingClosesAt &&
       w.sgtCoinId===selected.coinId && c.vault.launcherId===selected.vaultLauncherId && w.expiresAt===r.expiresAt);
-    const intent=inspectGenerationSgt(w,c,r.createdAt);
+    const intent=inspectGenerationSgt(w,c,r.createdAt,main?'mainnet':'testnet11');
     check(intent.authorizationHash===row.authorizationHash && intent.transitionDigest===row.transitionDigest);
     weight+=c.holding.current.coin.amount;
   });

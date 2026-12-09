@@ -3,6 +3,9 @@ import { Injectable, signal } from '@angular/core';
 import { concat, getBytes, hexlify, sha256, toUtf8Bytes } from 'ethers';
 import {AugSchemeMPL,JacobianPoint} from 'chia-bls';
 import type SignClient from '@walletconnect/sign-client';
+import { MAINNET_AD } from '../utils/generation-consent-review';
+import { executeGenerationSgtBls, GenerationSgtRequest, GenerationSgtContext } from '../utils/generation-sgt-review';
+import { initializeVerifiedChiaRuntime, verifiedChiaRuntime } from '../utils/verified-chia-runtime';
 import { environment } from '../../environments/environment';
 
 export type NativeWalletApp = 'sage' | 'reference';
@@ -172,10 +175,27 @@ export class NativeFounderWallet {
     }finally{this.stage.set('');}
   }
   async signIdentitySpend(wallet:string, spend:import('../utils/mainnet-identity-spend').VerifiedIdentitySpend):Promise<string> {
+    return this.signReviewedSpend(wallet,spend,'Review Sign Transaction in Sage. Only your administrator identity is being spent.');
+  }
+  async signSunnymeadeLock(wallet:string,row:GenerationSgtRequest,context:GenerationSgtContext,recheck:()=>Promise<void>){
+    const rev=this.revision;
+    await initializeVerifiedChiaRuntime();
+    const intent=executeGenerationSgtBls(row,context,verifiedChiaRuntime(),undefined,'mainnet');
+    const s=intent.signingCoinSpends[0];
+    await recheck();
+    if(rev!==this.revision || wallet!=='chia_bls:'+context.owner.publicKey)return abort();
+    const coinSpend={coin:{parent_coin_info:s.coin.parentCoinInfo,puzzle_hash:s.coin.puzzleHash,amount:s.coin.amount},
+      puzzle_reveal:s.puzzleReveal,solution:s.solution};
+    const signingMessage=intent.authorizationHash+intent.vaultCoinId.slice(2)+MAINNET_AD.slice(2);
+    return this.signReviewedSpend(wallet,{publicKey:context.owner.publicKey,signingMessage,coinSpend},
+      'Review the Sunnymeade SGT lock in Sage. The vault returns to the same owner.');
+  }
+  private async signReviewedSpend(wallet:string,spend:Pick<import('../utils/mainnet-identity-spend').VerifiedIdentitySpend,
+    'publicKey'|'signingMessage'|'coinSpend'>,description:string){
     const rev=this.revision;
     if(this.app!=='sage' || !this.guard(rev).namespaces['chia'].methods.includes('chip0002_signCoinSpends') ||
       wallet!=='chia_bls:'+spend.publicKey || wallet!=='chia_bls:'+this.key || await this.currentAddress(rev)!==this.address)return abort();
-    this.stage.set('Review Sign Transaction in Sage. Only your administrator identity is being spent.');
+    this.stage.set(description);
     try{
       const result=await this.rpc(rev,'chip0002_signCoinSpends',{coinSpends:[spend.coinSpend],partialSign:false});
       const sig=hex(result?.data??result);
