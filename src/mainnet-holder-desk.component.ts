@@ -1,5 +1,5 @@
 import {Component, DestroyRef, inject, input, OnInit, signal} from '@angular/core';
-import {DatePipe} from '@angular/common';
+import {DatePipe,DecimalPipe} from '@angular/common';
 import {HttpClient, HttpHeaders} from '@angular/common/http';
 import {firstValueFrom, timeout} from 'rxjs';
 import {sha256,toUtf8Bytes} from 'ethers';
@@ -10,6 +10,9 @@ import {HolderBallotRequest,HolderSelection,GenerationBallotReview} from './app/
 import {canonicalConsent} from './app/utils/generation-consent-review';
 import {snapshotGenerationReview} from './app/utils/generation-sgt-review';
 import {MainnetBallotScope,validateGenerationBallot} from './app/utils/generation-ballot-review';
+import {HolderHoldingsPicker,HolderAuthorizationRow} from './app/pages/admin/committee/holder-ballot-controls';
+import {GenerationAssetIntentComponent} from './app/components/admin-workspace/generation-asset-intent.component';
+import {CommitteeReviewLinkComponent} from './app/components/admin-workspace/committee-review-link.component';
 import {BrowserWallet} from './app/services/browser-wallets';
 
 export type HolderSession={wallet:string;key:string;token:string;expires:number;remote:boolean};
@@ -41,7 +44,8 @@ export function validateSunnymeadeHoldings(raw:Catalog,scope:MainnetBallotScope,
   return c;
 }
 
-@Component({selector:'solslot-mainnet-holder-desk',standalone:true,imports:[DatePipe],templateUrl:'./mainnet-holder-desk.html'})
+@Component({selector:'solslot-mainnet-holder-desk',standalone:true,imports:[DatePipe,DecimalPipe,HolderHoldingsPicker,HolderAuthorizationRow,GenerationAssetIntentComponent,
+  CommitteeReviewLinkComponent],styleUrl:'./app/pages/admin/committee/generation-ballots.component.scss',templateUrl:'./mainnet-holder-desk.html'})
 export class MainnetHolderDesk implements OnInit {
   readonly scope=input.required<MainnetBallotScope>();
   readonly session=input.required<HolderSession>();
@@ -81,15 +85,18 @@ export class MainnetHolderDesk implements OnInit {
     this.catalog.set(null);this.coins.set([]);
     this.catalog.set(validateSunnymeadeHoldings(await this.call<Catalog>(s,'GET','/holdings'),this.scope(),now()));
   });}
+  currentCatalog(){const c=this.catalog();return !!c && Math.abs(c.checkedAt-now())<=90 && (c.votingClosesAt===null || c.votingClosesAt>now());}
+  expired(r:GenerationBallotReview){return r.stage==='EXPIRED' || r.expiresAt<=now();}
   toggle(id:string,checked:boolean){
-    if(this.busy() || !this.catalog()?.holdings.some(h=>h.coinId===id))return;
+    const h=this.catalog()?.holdings.find(row=>row.coinId===id);
+    if(this.busy() || !this.currentCatalog() || !h || checked && (this.coins().length>=32 || this.selected().some(row=>row.vaultLauncherId===h.vaultLauncherId)))return;
     this.coins.update(coins=>checked?[...new Set([...coins,id])]:coins.filter(v=>v!==id));
   }
   selected(){return this.catalog()?.holdings.filter(h=>this.coins().includes(h.coinId))??[];}
   weight(){return this.selected().reduce((weight,h)=>weight+h.amount,0);}
   canPrepare(){
     const c=this.catalog(),rows=this.selected();
-    return !!c && Math.abs(c.checkedAt-now())<=90 && (c.votingClosesAt===null || c.votingClosesAt>now()) &&
+    return !!c && this.currentCatalog() &&
       rows.length>0 && rows.length<=32 && new Set(rows.map(h=>h.vaultLauncherId)).size===rows.length &&
       (c.kind==='CAST_VOTE' || this.weight()>=10000);
   }
@@ -121,6 +128,7 @@ export class MainnetHolderDesk implements OnInit {
     const v=validateGenerationBallot(await this.call<GenerationBallotReview>(s,'GET','/'+id),this.scope());
     verify(v.packageId===id);this.review.set(v);
   });}
+  signed(r:GenerationBallotReview,coinId:string){return r.signatures.some(s=>s.coinId===coinId);}
   canSign(review:GenerationBallotReview,index:number){
     const s=this.session(),row=review.holders[index];
     return s.expires>now() && review.expiresAt>now() && review.stage==='AWAITING_HOLDER_SIGNATURES' &&

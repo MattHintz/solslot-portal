@@ -16,6 +16,9 @@ import {BrowserWallet,watchBrowserWallets} from './app/services/browser-wallets'
 import {GenerationSolsBatchesComponent} from './app/components/admin-workspace/generation-sols-batches.component';
 import {GenerationSolsBatchesService, MAINNET_BATCH_ADMIN} from './app/services/generation-sols-batches.service';
 import {governedBillLabel} from './app/utils/generation-governed-bill';
+import {HolderVoteTally} from './app/pages/admin/committee/holder-ballot-controls';
+import {GenerationAssetIntentComponent} from './app/components/admin-workspace/generation-asset-intent.component';
+import {CommitteeReviewLinkComponent} from './app/components/admin-workspace/committee-review-link.component';
 import {MainnetHolderDesk} from './mainnet-holder-desk.component';
 import {MainnetOpeningStatus, validateOpeningStatus} from './mainnet-holder-opening';
 
@@ -41,7 +44,7 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
 }
 @Component({
   selector:'solslot-confirmed-approvals', standalone:true, templateUrl:'./confirmed-admin.html',
-  imports:[DatePipe,GenerationSolsBatchesComponent,MainnetHolderDesk],
+  imports:[DatePipe,GenerationSolsBatchesComponent,MainnetHolderDesk,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderVoteTally],
   providers:[GenerationSolsBatchesService, {provide:MAINNET_BATCH_ADMIN, useFactory: () => {
     const desk = inject(ConfirmedAdmin);
     return { generation: () => desk.config()?.generation ?? null, jwt: () => desk.batchJwt() };

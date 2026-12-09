@@ -38,7 +38,10 @@
     }
     <p>Maximum network fee for this action: {{r.feeCapMojos}} mojos. Your administrator identity remains in its vault.</p>
     <p>Package <code>{{r.packageId}}</code></p>
-    @if(valuation){<a [href]="reviewLink(r)">Link to this Sunnymeade review</a>}
+    @if(valuation){
+      <solslot-committee-review-link kind="proposal" [packageId]="r.packageId" [publicationId]="r.packageId"/>
+      @if(r.proposal;as bill){<solslot-generation-asset-intent [bill]="bill"/>}
+    }
     <details open><summary>Exact reviewed terms</summary><pre>{{details(r)}}</pre></details>
     @if(myChallenge(r);as c){<details><summary>Compare the wallet message</summary><p>Identity coin <code>{{c.coinId}}</code></p><p>Delegated puzzle hash <code>{{c.delegatedPuzzleHash}}</code></p></details>}
     @if(canSign(r)){<button type="button" [disabled]="busy()" (click)="sign()">{{signLabel()}}</button>}
@@ -62,7 +65,9 @@
             @case('CLOSED'){<p>{{status.approved ? 'The vote closed with approval.' : 'The vote closed without approval.'}}</p>}
           }
           @if(status.openedAt!==null){<p>Opened {{status.openedAt*1000 | date:'medium':'UTC'}} UTC. Voting deadline {{status.votingClosesAt!*1000 | date:'medium':'UTC'}} UTC.</p>}
-          @if(status.yesWeight!==null){<p>{{status.yesWeight}} SGT voted yes. {{status.requiredVotes}} SGT are required from {{status.eligibleSupply}} eligible SGT.</p>}
+          @if(status.yesWeight!==null && status.requiredVotes!==null && status.eligibleSupply!==null){
+            <solslot-holder-vote-tally [yesWeight]="status.yesWeight" [requiredVotes]="status.requiredVotes" [eligibleSupply]="status.eligibleSupply"/>
+          }
           @if(status.stage==='READY_FOR_SPONSOR' || status.stage==='VOTING'){
             <a [href]="reviewLink(r).replace('#approvals','#committee')">Open the Sunnymeade holder committee</a>
           }

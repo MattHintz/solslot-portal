@@ -1,0 +1,16 @@
+@if(assigned() && !signed() && !expired() && !confirmed()){
+          <p class="holder-effect">Signing costs 0 {{ticker()}}. When Chia confirms, your {{row().context.holding.current.coin.amount | number}} SGT counts toward approval and locks in your vault. You retain ownership. You can use it again after the vote closes and the unlock confirms.</p>
+        }
+        <div class="assigned-action"><div>
+          <strong>{{row().context.holding.current.coin.amount | number}} SGT · {{assigned()?'Your holding':'Selected holding'}}</strong>
+          <small>{{signed()?'Signature recorded':confirmed()?'Confirmed on Chia':expired()?'Window closed':assigned()?'Your signature is needed':'Waiting for this holder wallet'}}</small></div>
+        @if(signed()){<span class="approved">✓ Signed</span>}@else {<ng-content/>}
+        </div>
+        <details class="wallet-match"><summary>{{assigned() && row().request.typedData ? 'Wallet message · '+row().request.typedData.domain.name : 'Holding details'}}</summary>
+          @if(assigned() && row().request.typedData; as message){<p>Look for “{{message.domain.name}}” in your {{walletLabel()}}. Match these fields to this holding.</p>
+            <dl><dt>spend_case</dt><dd><code>{{message.message.spend_case}}</code></dd>
+              <dt>deed_launcher_id</dt><dd><code>{{message.message.deed_launcher_id}}</code></dd>
+              <dt>vault_coin_id</dt><dd><code>{{message.message.vault_coin_id}}</code></dd></dl>
+          }@else if(assigned()){<p>{{walletLabel()}} will ask to sign the vault spend for this holding.</p>}
+          <dl><dt>Holder vault</dt><dd><code>{{row().context.vault.launcherId}}</code></dd></dl>
+        </details>

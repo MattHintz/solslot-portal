@@ -262,7 +262,11 @@ describe('Holder voting lifecycle UX',()=>{
     void TestBed.inject(Router).navigateByUrl('/#holder-review-short');flushMicrotasks();
     const f=create();flushMicrotasks();f.detectChanges();
     expect(f.nativeElement.textContent).toContain('This ballot link is incomplete');
-    expect(api.list).toHaveBeenCalledOnceWith(undefined);expect(api.sign).not.toHaveBeenCalled();f.destroy();
+    // The authenticated catalog also refreshes when the browser regains focus.
+    window.dispatchEvent(new Event('focus'));flushMicrotasks();
+    expect(api.list).toHaveBeenCalledWith(undefined);
+    expect(api.list.calls.allArgs().every((args:any[])=>args[0]===undefined)).toBeTrue();
+    expect(api.sign).not.toHaveBeenCalled();f.destroy();
   }));
   it('refreshes committee access and offers explicit wallet reauthentication if the server rejects an existing session',fakeAsync(()=>{
     const r=review();

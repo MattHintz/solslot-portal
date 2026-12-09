@@ -70,11 +70,13 @@ describe('Mainnet founder desk holder handoff',()=>{
     read.flush(ready);await fixture.whenStable();fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('View unsigned handoff for the operator');
     expect(fixture.nativeElement.textContent).toContain('10000 eligible SGT');
-    const link=fixture.nativeElement.querySelector('a[href*="review="]') as HTMLAnchorElement;
+    const copy=[...fixture.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Copy proposal link');
+    expect(copy).toBeTruthy();
+    const link=new URL(comp.reviewLink(review),location.href);
     expect(link.search).toBe('?review='+review.packageId);expect(link.hash).toBe('#approvals');
     expect(link.href).not.toContain('tab-test-only');
     const refresh=comp.refreshOpening();http.expectOne(url+'/opening-status').flush(voting);await refresh;fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('10000 SGT voted yes');
+    expect(fixture.nativeElement.querySelector('progress[aria-label="Confirmed yes votes"]').value).toBe(10000);
     expect(fixture.nativeElement.textContent).not.toContain('View unsigned handoff');
     const failure=comp.refreshOpening();http.expectOne(url+'/opening-status').flush({}, {status:503,statusText:'Unavailable'});
     await failure;fixture.detectChanges();expect(comp.opening()).toBeNull();expect(fixture.nativeElement.textContent).toContain('could not be verified');
