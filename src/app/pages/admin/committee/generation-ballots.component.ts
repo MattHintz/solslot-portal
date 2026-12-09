@@ -15,10 +15,11 @@ import { AdminRefreshStatusComponent } from '../../../components/admin-workspace
 import { canonicalConsent } from '../../../utils/generation-consent-review';
 import { deploymentGeneration } from '../../../utils/deployment-generation';
 import { GenerationAssetIntentComponent } from '../../../components/admin-workspace/generation-asset-intent.component';
+import {HolderHoldingsPicker,HolderAuthorizationRow} from './holder-ballot-controls';
 import { CommitteeReviewLinkComponent } from '../../../components/admin-workspace/committee-review-link.component';
 import { governedBillLabel } from '../../../utils/generation-governed-bill';
 
-@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent,CommitteeReviewLinkComponent],providers:[AdminStatusRefresh],
+@Component({selector:'solslot-generation-ballots',standalone:true,imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderHoldingsPicker,HolderAuthorizationRow],providers:[AdminStatusRefresh],
   templateUrl:'./generation-ballots.component.html',styleUrl:'./generation-ballots.component.scss',changeDetection:ChangeDetectionStrategy.OnPush})
 export class GenerationBallotsComponent implements OnInit {
   readonly proposalLabel=governedBillLabel;
@@ -301,12 +302,6 @@ export class GenerationBallotsComponent implements OnInit {
     return (location?location.pathname+location.search:'/genesis-admin/next/committee')+'#holder-review-'+r.packageId;
   }
   includesScope(scope:number|undefined,mask:number):boolean {return typeof scope==='number' && !!(scope&mask);}
-  canChoose(holding:HolderCatalog['holdings'][number]):boolean {
-    if(!this.canSelect())return false;
-    if(this.coinIds().includes(holding.coinId))return true;
-    return this.coinIds().length<this.selectionLimit &&
-      !this.catalog()!.holdings.some(h=>h.vaultLauncherId===holding.vaultLauncherId && this.coinIds().includes(h.coinId));
-  }
   choose(id:string,checked:boolean):void {
     const row=this.catalog()?.holdings.find(h=>h.coinId===id);if(!row || !this.canSelect())return;
     if(checked && this.coinIds().includes(id))return;

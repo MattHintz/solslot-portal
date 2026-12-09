@@ -20,6 +20,18 @@ describe('Committee review links', () => {
     fixture.componentRef.setInput('packageId', id);
   });
 
+  it('keeps the private desk path for Mainnet and copies only its publication and ballot identifiers',async()=>{
+    const publication='0x'+'34'.repeat(32);
+    spyOnProperty(document,'URL','get').and.returnValue('https://solslot.com/genesis-admin/mainnet/desk/review/?session=secret#invitation');
+    fixture.componentRef.setInput('kind','sponsorship');
+    fixture.componentRef.setInput('publicationId',publication);fixture.detectChanges();
+    host.querySelector('button')!.click();await fixture.whenStable();
+    expect(writeText).toHaveBeenCalledWith('https://solslot.com/genesis-admin/mainnet/desk/review/?review='+publication+'&ballot='+id+'#committee');
+    fixture.componentRef.setInput('kind','proposal');fixture.detectChanges();expect(host.querySelector('button')).toBeNull();
+    fixture.componentRef.setInput('packageId',publication);fixture.detectChanges();host.querySelector('button')!.click();await fixture.whenStable();
+    expect(writeText).toHaveBeenCalledWith('https://solslot.com/genesis-admin/mainnet/desk/review/?review='+publication+'#approvals');
+  });
+
   const cases = [
     { kind: 'proposal', section: 'admin-review-' },
     { kind: 'sponsorship', section: 'holder-review-' },

@@ -66,20 +66,8 @@
           <p role="status">The owner administrator prepares the shared review. Your signature button will appear here once it is saved.</p>
         }
       }@else{
-      <h3>Choose holdings</h3>
-      <p>{{c.eligibleSupply | number}} eligible holder SGT · {{quorum() | number}} quorum at 50%. Reserve and undelivered escrow are excluded.</p>
-      <p>When the transaction confirms, each selected holding locks in full to this proposal. Unselected holdings stay untouched. Locked SGT becomes available again after voting closes and the unlock transaction confirms.</p>
-      @if(consent() && !snapshot()?.proposal){<p>At least 10,000 SGT is needed to open a proposal. Multiple holders can sponsor together.</p>}
-      <details><summary>Which holdings can vote?</summary>
-        <p>Holdings must be eligible at the opening snapshot. Transferred, split, merged or newly delivered outputs can vote on the next proposal.</p>
-        <p>Select up to {{selectionLimit}} complete holdings per action and at most one from each vault. Fee sponsorship adds no voting weight.</p>
-      </details>
-      @for(h of c.holdings; track h.coinId){<label class="holding"><input type="checkbox" [checked]="coinIds().includes(h.coinId)" [disabled]="!canChoose(h)"
-          (change)="choose(h.coinId,$any($event.target).checked)" /><span><strong>{{h.name}} · {{h.amount | number}} SGT</strong>
-          <small>Destination vault</small><code>{{h.vaultLauncherId}}</code></span></label>}
-      @if(!c.holdings.length){<p>No eligible inputs from the confirmed administrator vaults are available for this proposal.</p>}
-      @if(c.truncated){<p>Only the first 96 available inputs are shown. This view covers the frozen genesis roster.</p>}
-      <p class="weight" aria-live="polite">{{coinIds().length}} holding{{coinIds().length===1?'':'s'}} selected · {{selectedWeight() | number}} SGT</p>
+      <solslot-holder-holdings-picker [holdings]="c.holdings" [eligibleSupply]="c.eligibleSupply" [opening]="!!consent() && !snapshot()?.proposal"
+        [truncated]="c.truncated" [coinIds]="coinIds()" [available]="canSelect()" (changed)="choose($event.id,$event.checked)" />
       @if(consent() && !snapshot()?.proposal && selectedWeight() && selectedWeight()<quorum()){
         <p class="notice">This sponsorship alone will not reach quorum. You can select co-sponsors now so their approvals finish before the one-hour vote starts, or another holder must vote after opening.</p>
       }
@@ -155,28 +143,15 @@
       @if(confirmedReceipt(r); as confirmed){<p class="approved" role="status">{{r.kind==='OPEN_PROPOSAL'?'Sponsorship confirmed':'Vote confirmed'}} in block {{confirmed.confirmedHeight | number}}.</p>}
       @else{<p class="deadline">{{expired(r)?'Signing window ended':'Sign by'}} {{chicagoDate(r.expiresAt)}}</p>}
       @for(row of displayHolders(r); track row.request.sgtCoinId){
-        @if(assigned(row) && !signed(r,row) && !expired(r) && !confirmedReceipt(r)){
-          <p class="holder-effect">Signing costs 0 TXCH. When Chia confirms, your {{row.context.holding.current.coin.amount | number}} SGT counts toward approval and locks in your vault. You retain ownership. You can use it again after the vote closes and the unlock confirms.</p>
-        }
-        <div class="assigned-action"><div>
-          <strong>{{row.context.holding.current.coin.amount | number}} SGT · {{assigned(row)?'Your holding':'Selected holding'}}</strong>
-          <small>{{signed(r,row)?'Signature recorded':confirmedReceipt(r)?'Confirmed on Chia':expired(r)?'Window closed':assigned(row)?'Your signature is needed':'Waiting for this holder wallet'}}</small></div>
-        @if(signed(r,row)){<span class="approved">✓ Signed</span>}
-        @else if(assigned(row) && !expired(r) && !confirmedReceipt(r)){
+        <solslot-holder-authorization-row [row]="row" [assigned]="assigned(row)" [signed]="signed(r,row)"
+          [expired]="expired(r)" [confirmed]="!!confirmedReceipt(r)" [walletLabel]="walletLabel(row)" ticker="TXCH">
+          @if(assigned(row) && !expired(r) && !confirmedReceipt(r)){
           @let reason=signBlock(r,row);
           <div><button class="primary" type="button" [disabled]="!!reason" [attr.aria-describedby]="reason ? 'sign-help-'+r.packageId+'-'+row.request.sgtCoinId : null" (click)="sign(r,row)">{{isJointOpening(r)?'Sign yes with my':r.kind==='OPEN_PROPOSAL'?'Sponsor with':'Vote yes with'}} {{row.context.holding.current.coin.amount | number}} SGT</button>
           @if(reason){<p [id]="'sign-help-'+r.packageId+'-'+row.request.sgtCoinId">{{reason}}</p>
             @if(!busy()){<button type="button" (click)="refreshAction()">Refresh this review</button>}}
           </div>}
-        </div>
-        <details class="wallet-match"><summary>{{assigned(row) && row.request.typedData ? 'Wallet message · '+row.request.typedData.domain.name : 'Holding details'}}</summary>
-          @if(assigned(row) && row.request.typedData; as message){<p>Look for “{{message.domain.name}}” in your {{walletLabel(row)}}. Match these fields to this holding.</p>
-            <dl><dt>spend_case</dt><dd><code>{{message.message.spend_case}}</code></dd>
-              <dt>deed_launcher_id</dt><dd><code>{{message.message.deed_launcher_id}}</code></dd>
-              <dt>vault_coin_id</dt><dd><code>{{message.message.vault_coin_id}}</code></dd></dl>
-          }@else if(assigned(row)){<p>{{walletLabel(row)}} will ask to sign the vault spend for this holding.</p>}
-          <dl><dt>Holder vault</dt><dd><code>{{row.context.vault.launcherId}}</code></dd></dl>
-        </details>
+        </solslot-holder-authorization-row>
       }
       @if(selected()?.packageId===r.packageId){
         @if(error()){<p class="notice" role="alert">{{error()}}</p>}

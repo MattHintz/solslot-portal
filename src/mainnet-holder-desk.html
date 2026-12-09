@@ -1,41 +1,51 @@
-<h2>1212 Sunnymeade holder ballot</h2>
-<p>The proposal sets both the 100-deed collection valuation and reserve cap at $87,000. Each selected SGT coin counts its full amount as a yes vote and stays locked until the vote closes and the stake is released.</p>
+<section class="consent-desk ballot-desk" aria-labelledby="holder-title" [attr.aria-busy]="busy()">
+<header><p class="eyebrow">{{catalog()?.kind==='CAST_VOTE'?'Holder voting':catalog()?.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'SGT participation'}}</p>
+  <h2 id="holder-title" tabindex="-1">{{catalog()?.kind==='CAST_VOTE'?'Vote with your SGT':catalog()?.kind==='OPEN_PROPOSAL'?'Help open this proposal':'Your SGT votes'}}</h2>
+  <p>Each selected holding counts in full. You retain ownership while it is locked to the proposal.</p></header>
 <button type="button" [disabled]="busy()" (click)="load()">Check eligible SGT</button>
 @if(catalog();as c){
-  <h3>{{c.kind==='OPEN_PROPOSAL'?'Sponsor the 72-hour opening':'Vote yes on the open proposal'}}</h3>
-  @if(c.kind==='OPEN_PROPOSAL'){<p>Opening requires at least 10,000 eligible SGT. Each owner must approve the use of their own coins.</p>}
+  <div class="select-holdings"><solslot-holder-holdings-picker [holdings]="c.holdings" [eligibleSupply]="c.eligibleSupply" [truncated]="c.truncated"
+    [opening]="c.kind==='OPEN_PROPOSAL'" [coinIds]="coins()" [available]="!busy() && currentCatalog()" (changed)="toggle($event.id,$event.checked)"/>
+  <p>Selected proposal · 1212 Sunnymeade valuation and reserve cap</p>
   @if(c.votingClosesAt!==null){<p>Voting closes {{c.votingClosesAt*1000|date:'medium':'UTC'}} UTC.</p>}
   <p>Maximum transaction fee {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
-  @for(h of c.holdings;track h.coinId){
-    <label><input type="checkbox" [checked]="coins().includes(h.coinId)" [disabled]="busy()" (change)="toggle(h.coinId,$any($event.target).checked)">
-      {{h.name}} · {{h.amount}} SGT · <code>{{h.coinId}}</code></label>
-  }@empty{<p>No eligible holdings were found for this session.</p>}
-  @if(c.truncated){<p>The service returned a partial holdings list.</p>}
-  @if(c.holdings.length){<p>Selected {{weight()}} SGT.</p>
-    <button type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">Prepare selected SGT for wallet review</button>}
+  <button class="primary" type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">{{c.kind==='OPEN_PROPOSAL'?'Review sponsorship':'Review yes vote'}}</button>
+  </div>
 }
 @if(review();as r){
-  <h3>Saved {{r.kind==='OPEN_PROPOSAL'?'opening sponsorship':'yes vote'}}</h3>
-  <p>{{r.selectedWeight}} SGT · {{r.signatures.length}} of {{r.holders.length}} holder authorizations recorded.
-    Wallet review expires {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
-  <p>Reviewed fee ceiling {{r.feeCapMojos}} mojos. Holder signatures alone do not submit the transaction.</p>
+  <article class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r)">
+  <p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Chia Mainnet</p>
+  <h3 class="decision-title">1212 Sunnymeade valuation and reserve cap</h3>
+  <solslot-committee-review-link [kind]="r.kind==='OPEN_PROPOSAL'?'sponsorship':'ballot'" [packageId]="r.packageId" [publicationId]="scope().publication"/>
+  <p class="decision-purpose">{{r.kind==='OPEN_PROPOSAL'?'Open the holder vote and support this proposal.':'Cast a yes vote for this proposal.'}}
+    The selected holdings total {{r.selectedWeight|number}} SGT.</p>
+  <solslot-generation-asset-intent [bill]="r.proposal"/>
+  <p>{{r.requiredVotes|number}} required of {{r.eligibleSupply|number}} eligible SGT.
+    {{r.votingClosesAt?'The original voting deadline remains fixed.':'The 72-hour voting window begins at confirmed opening.'}}</p>
+  <p class="deadline">{{expired(r)?'Signing window ended':'Sign by'}} {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
+  <p>{{r.signatures.length}} of {{r.holders.length}} holder authorizations recorded. Reviewed fee ceiling {{r.feeCapMojos}} mojos.</p>
   @for(row of r.holders;track row.request.sgtCoinId;let i=$index){
-    <h4>{{row.context.holding.current.coin.amount}} SGT</h4>
-    <p>Receiving vault <code>{{row.context.vault.launcherId}}</code> · SGT coin <code>{{row.request.sgtCoinId}}</code></p>
+    <solslot-holder-authorization-row [row]="row" [assigned]="row.context.owner.publicKey===session().key"
+      [signed]="signed(r,row.request.sgtCoinId)" [expired]="expired(r)" [confirmed]="false"
+      [walletLabel]="row.context.owner.authType===1?'Sage wallet':'Ethereum wallet'" ticker="XCH">
     @if(canSign(r,i)){
-      @if(row.context.owner.authType===1){<button type="button" [disabled]="busy()" (click)="sign(i)">Review SGT lock in Sage</button>}
+      @if(row.context.owner.authType===1){<button class="primary" type="button" [disabled]="busy()" (click)="sign(i)">Review SGT lock in Sage</button>}
       @else{
         <p>Use the same EVM account. The SGT custody message uses Ethereum Mainnet (chain 1).</p>
-        @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="sign(i,w)">Review SGT lock in {{w.label}}</button>}
+        @for(w of wallets();track w.provider){<button class="primary" type="button" [disabled]="busy()" (click)="sign(i,w)">Review SGT lock in {{w.label}}</button>}
         @empty{<p>Open this link in a browser with the enrolled EVM wallet extension to approve this SGT lock.</p>}
       }
     }
+    </solslot-holder-authorization-row>
   }
   @if(r.stage==='READY'){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
   @if(r.stage==='EXPIRED'){<p role="status">This holder review has expired.</p>}
-  <a [href]="link(r.packageId)">Link to this holder review</a>
+  <details><summary>Review identifiers</summary><dl><dt>Publication</dt><dd><code>{{scope().publication}}</code></dd>
+    <dt>Holder package</dt><dd><code>{{r.packageId}}</code></dd></dl></details>
   <button type="button" [disabled]="busy()" (click)="restore(r.packageId)">Check recorded holder authorizations</button>
+  </article>
 }
 @if(busy()){<p role="status">Checking the holder review…</p>}
 @if(message()){<p role="status">{{message()}}</p>}
 @if(error()){<p role="alert">{{error()}}</p>}
+</section>

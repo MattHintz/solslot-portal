@@ -1,0 +1,14 @@
+<h3>Choose holdings</h3>
+      <p>{{eligibleSupply() | number}} eligible holder SGT · {{quorum() | number}} quorum at 50%. Reserve and undelivered escrow are excluded.</p>
+      <p>When the transaction confirms, each selected holding locks in full to this proposal. Unselected holdings stay untouched. Locked SGT becomes available again after voting closes and the unlock transaction confirms.</p>
+      @if(opening()){<p>At least 10,000 SGT is needed to open a proposal. Multiple holders can sponsor together.</p>}
+      <details><summary>Which holdings can vote?</summary>
+        <p>Holdings must be eligible at the opening snapshot. Transferred, split, merged or newly delivered outputs can vote on the next proposal.</p>
+        <p>Select up to {{selectionLimit}} complete holdings per action and at most one from each vault. Fee sponsorship adds no voting weight.</p>
+      </details>
+      @for(h of holdings(); track h.coinId){<label class="holding"><input type="checkbox" [checked]="coinIds().includes(h.coinId)" [disabled]="!canChoose(h)"
+          (change)="changed.emit({id:h.coinId,checked:$any($event.target).checked})" /><span><strong>{{h.name}} · {{h.amount | number}} SGT</strong>
+          <small>Destination vault</small><code>{{h.vaultLauncherId}}</code></span></label>}
+      @if(!holdings().length){<p>No eligible inputs from the confirmed administrator vaults are available for this proposal.</p>}
+      @if(truncated()){<p>Only the first 96 available inputs are shown. This view covers the frozen genesis roster.</p>}
+      <p class="weight" aria-live="polite">{{coinIds().length}} holding{{coinIds().length===1?'':'s'}} selected · {{selectedWeight() | number}} SGT</p>

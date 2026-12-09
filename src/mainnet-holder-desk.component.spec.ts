@@ -105,7 +105,8 @@ describe('Sunnymeade Mainnet holder wallet review',()=>{
     const sign=spyOn(native,'signSunnymeadeLock').and.callFake(async (_wallet,_request,_context,recheck)=>{await recheck();return '0x'+'12'.repeat(96);});
     const {f,c,http,url}=start(),load=http.expectOne(url);expect(load.request.headers.get('Authorization')).toBe('Bearer test-holder-session');
     load.flush(review());await until(()=>!c.busy());f.detectChanges();
-    expect(sign).not.toHaveBeenCalled();expect(f.nativeElement.querySelectorAll('button').length).toBe(3);
+    expect(sign).not.toHaveBeenCalled();expect(f.nativeElement.querySelector('solslot-holder-authorization-row')).toBeTruthy();
+    expect(f.nativeElement.querySelector('solslot-generation-asset-intent').textContent).toContain('Proposed terms');
     const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Review SGT lock in Sage');button.click();
     http.expectOne(url).flush(review());await until(()=>sign.calls.count()>0);
     http.expectOne(url+'/check-inputs').flush({packageId:v.packageId,generationId:v.generationId,unchanged:true});
