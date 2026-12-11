@@ -1,4 +1,4 @@
-<header class="desk-nav"><strong>Sols Lot</strong><nav aria-label="Administrator sections"><a href="#" [attr.aria-current]="!isOperational()?'page':null">Founder enrollment</a><a href="#approvals" [attr.aria-current]="isOperational()?'page':null">Administrator approvals</a></nav></header>
+<header class="desk-nav"><strong>Sols Lot</strong><nav aria-label="Administrator sections"><a href="#" [attr.aria-current]="!isOperational()?'page':null">Founder enrollment</a><a href="#approvals" [attr.aria-current]="isOperational() && !holderDesk()?'page':null">Administrator approvals</a>@if(hasHolderLink){<a href="#committee" [attr.aria-current]="holderDesk()?'page':null">Holder committee</a>}</nav></header>
 <main class="launch-shell"><section class="access-panel">
 @if(native.stage()) {<p role="status" aria-live="polite">{{native.stage()}}</p>}
 @if(native.pairing();as link) {<section class="pair-box" aria-label="Pair your Chia wallet">
@@ -16,7 +16,8 @@
   <p>Open WalletConnect in your wallet. Scan or paste the link there and check the Solslot name. Keep the link private.</p>
   <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
 
-@if(isOperational()){<solslot-confirmed-approvals/>}
+@if(holderDesk()){<solslot-confirmed-approvals [holderDesk]="true"/>}
+@else if(isOperational()){<solslot-confirmed-approvals/>}
 @else if(recoveryMode() === 'verify' || (recoveryMode() === 'setup' && workspace()?.session?.wallet)) {
   @defer {
     <solslot-founder-recovery

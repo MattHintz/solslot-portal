@@ -25,7 +25,7 @@ export interface HolderBallotRequest extends Omit<MaintenanceRequest,'kind'> {
 }
 export interface HolderRow {context:GenerationSgtContext;request:GenerationSgtRequest;transitionDigest:string;authorizationHash:string;}
 export interface GenerationBallotReview {
-  generationId:string;network:'testnet11';packageId:string;kind:'OPEN_PROPOSAL'|'CAST_VOTE';request:HolderBallotRequest;requestDigest:string;
+  generationId:string;network:'testnet11'|'mainnet';packageId:string;votingSeconds?:number;kind:'OPEN_PROPOSAL'|'CAST_VOTE';request:HolderBallotRequest;requestDigest:string;
   stage:'AWAITING_HOLDER_SIGNATURES'|'READY'|'EXPIRED';createdAt:number;expiresAt:number;proposalId:string;
   proposal:Omit<GovernedAction,'proposalId'>;proposalNonce:number;eligibleSupply:number;requiredVotes:number;selectedWeight:number;
   snapshotRoot:string;votingClosesAt:number|null;feeCapMojos:string;selectionRule:string;holders:HolderRow[];

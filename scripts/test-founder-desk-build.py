@@ -1,5 +1,6 @@
-import copy,hashlib,json,runpy,unittest
+import copy,hashlib,json,runpy,sys,tempfile,unittest
 from pathlib import Path
+from unittest.mock import patch
 b=runpy.run_path(str(Path(__file__).with_name('build-founder-desk.py')))
 def evidence(change=None):
     m=dict(kind='solslot-release-source-manifest',sourceShas={k:'a'*40 for k in b['COMPONENTS']},network='mainnet',testOnly=False,releaseId='synthetic-browser',generationId='0x'+'42'*32,evmChainId=8453)
@@ -39,4 +40,120 @@ class Selection(unittest.TestCase):
             with self.assertRaises(ValueError):b['confirmed_selection'](*args)
         with self.assertRaises(ValueError):use(p,a,evidence(lambda e,m:m.update(network='testnet11')))
 
+class ValuationBuild(unittest.TestCase):
+    @staticmethod
+    def reviewed_scope():
+        digest=lambda n:'0x'+bytes([n]).hex()*32
+        confirmed={'generation':digest(1),'source':digest(2),'authority':digest(3),
+            'identities':[digest(n) for n in (4,5,6)]}
+        statute={'recordKind':'COLLECTION','key':digest(24),
+            'record':[digest(24),87000000000,87000000000,1,1797433200,1797519600,1]}
+        request={'kind':'PUBLICATION_APPROVAL','generationId':confirmed['generation'],'coadministratorSlot':1,
+            'feeCapMojos':1000,'proposalKind':'STATUTES','requestKey':'synthetic-sunnymeade','statutes':statute}
+        canonical=json.dumps(request,sort_keys=True,separators=(',',':')).encode()
+        review={'network':'mainnet','kind':'PUBLICATION_APPROVAL','generationId':confirmed['generation'],
+            'sourceManifestHash':confirmed['source'],'authorityLauncherId':confirmed['authority'],
+            'identityLauncherIds':confirmed['identities'],'request':request,'requestDigest':'0x'+hashlib.sha256(canonical).hexdigest(),
+            'proposalId':digest(25),'proposal':{'kind':'STATUTES','statutes':copy.deepcopy(statute)},
+            'coadministratorSlot':1,'feeCapMojos':'1000','votingSeconds':259200}
+        return review,confirmed
+
+    def test_valuation_rejects_wrong_pins_scope_and_changed_terms(self):
+        mutations=[
+            lambda r:r.update(network='testnet11'),
+            lambda r:r.update(generationId='0x'+'aa'*32),
+            lambda r:r.update(sourceManifestHash='0x'+'aa'*32),
+            lambda r:r.update(authorityLauncherId='0x'+'aa'*32),
+            lambda r:r['identityLauncherIds'].reverse(),
+            lambda r:r.update(kind='PAUSE_NEW_OPERATIONS'),
+            lambda r:r['proposal'].update(kind='MINT_TEST_ONLY'),
+            lambda r:r['proposal']['statutes'].update(recordKind='ROUTE'),
+            lambda r:r['request']['statutes']['record'].__setitem__(1,1),
+            lambda r:r.update(requestDigest='0x'+'aa'*32),
+            lambda r:r.update(proposalId='0x'+'00'*32),
+            lambda r:r['request'].update(coadministratorSlot=True),
+            lambda r:r['request'].update(feeCapMojos=1_000_000_001),
+            lambda r:r['request'].update(feeCapMojos=1.5),
+            lambda r:r['request'].update(feeCapMojos=2**53),
+            lambda r:r.update(votingSeconds=300),
+            lambda r:r['request'].update(votingSeconds=300),
+        ]
+        for index,mutate in enumerate(mutations):
+            with self.subTest(mutation=index):
+                review,confirmed=self.reviewed_scope()
+                # Keep independent configured pins distinct from the exported response.
+                confirmed=copy.deepcopy(confirmed);mutate(review)
+                if index!=9:
+                    canonical=json.dumps(review['request'],sort_keys=True,separators=(',',':')).encode()
+                    review['requestDigest']='0x'+hashlib.sha256(canonical).hexdigest()
+                raw=json.dumps(review).encode()
+                with self.assertRaises(ValueError):
+                    b['valuation_selection'](raw,hashlib.sha256(raw).hexdigest(),confirmed)
+        review,confirmed=self.reviewed_scope();raw=json.dumps(review).encode();pin=hashlib.sha256(raw).hexdigest()
+        for badpin,pins in [('0'*64,confirmed),(pin,None)]:
+            with self.assertRaises(ValueError):b['valuation_selection'](raw,badpin,pins)
+        for badraw in [raw+b' ' , b'{"network":"mainnet","network":"testnet11"}',b'x'*(2**20+1)]:
+            with self.assertRaises(ValueError):
+                b['valuation_selection'](badraw,pin if badraw==raw+b' ' else hashlib.sha256(badraw).hexdigest(),confirmed)
+
+    def test_valuation_exports_only_the_review_binding(self):
+        review,confirmed=self.reviewed_scope()
+        review['signatures']=[{'slot':0,'signedAt':123}]
+        raw=json.dumps(review).encode()
+        selected=b['valuation_selection'](raw,hashlib.sha256(raw).hexdigest(),confirmed)
+        self.assertEqual(selected,{'proposalId':review['proposalId'],'requestDigest':review['requestDigest'],
+            'request':{'coadministratorSlot':1,'feeCapMojos':1000}})
+        self.assertNotIn('signatures',selected)
+
+    def test_saved_mainnet_valuation_survives_the_supported_build(self):
+        release=evidence();m=json.loads(release)['sourceManifest']
+        digest=lambda n:'0x'+bytes([n]).hex()*32
+        key=lambda n:'0x'+bytes([n]).hex()*48
+        encode=lambda value:json.dumps(value,sort_keys=True,separators=(',',':')).encode()
+        sha=lambda raw:hashlib.sha256(raw).hexdigest()
+        daily=[key(n) for n in (10,11,12)]
+        preparation={'schemaVersion':1,'purpose':'SGT_VAULT_PREPARATION','generationId':m['generationId'],'network':'mainnet',
+            'sourceCommits':m['sourceShas'],'coordinates':{'authority':{'launcherId':digest(5)}},
+            'administrators':[{'slot':i+1,'wallet':'chia_bls:'+k,'identityAuthorityLauncher':digest(i+1)} for i,k in enumerate(daily)]}
+        preparation_raw=encode(preparation)
+        anchor={'schemaVersion':1,'purpose':'GENERATION_CHAIN_READ_ANCHOR','preparationManifest':'0x'+sha(preparation_raw),
+            'administrator':{'dailyPublicKeys':daily,'recoveryPublicKeys':[key(n) for n in (21,22,23)],'sourceManifestHash':digest(17)}}
+        anchor_raw=encode(anchor)
+        request={'kind':'PUBLICATION_APPROVAL','generationId':m['generationId'],'coadministratorSlot':1,
+            'feeCapMojos':1000,'proposalKind':'STATUTES','requestKey':'synthetic-sunnymeade',
+            'statutes':{'recordKind':'COLLECTION','key':digest(24),'record':[digest(24),87000000000,87000000000,1,1797433200,1797519600,1]}}
+        review={'kind':'PUBLICATION_APPROVAL','network':'mainnet','generationId':m['generationId'],
+            'sourceManifestHash':digest(17),'authorityLauncherId':digest(5),'identityLauncherIds':[digest(n) for n in (1,2,3)],
+            'proposalId':digest(25),'requestDigest':'0x'+sha(encode(request)),'coadministratorSlot':1,'feeCapMojos':'1000',
+            'request':request,'proposal':{'kind':'STATUTES','statutes':request['statutes']},'votingSeconds':259200}
+        review_raw=encode(review)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for name,raw in [('release.json',release),('preparation.json',preparation_raw),('anchor.json',anchor_raw),('valuation.json',review_raw)]:
+                (root/name).write_bytes(raw)
+            argv=['build-founder-desk.py',str(root/'release.json'),sha(release),
+                '--preparation',str(root/'preparation.json'),'--preparation-hash','0x'+sha(preparation_raw),
+                '--anchor',str(root/'anchor.json'),'--anchor-hash','0x'+sha(anchor_raw),
+                '--valuation-review',str(root/'valuation.json'),'--valuation-review-sha256',sha(review_raw)]
+            observed=[]
+            def command(args,**kwargs):
+                if args[0]=='./node_modules/.bin/ng':
+                    source=(root/'.founder-input/pins.ts').read_text()
+                    observed.append(json.loads(source.removeprefix('export const pins = ').removesuffix(';\n')))
+            def git(args,**kwargs):
+                return '' if args[1]=='status' else 'a'*40
+            with patch.dict(b['build'].__globals__,ROOT=root),patch.object(sys,'argv',argv[:-4]),\
+                    patch('subprocess.check_output',side_effect=git),patch('subprocess.run',side_effect=command):
+                b['build']()
+            self.assertNotIn('valuation',observed[0])
+            with patch.dict(b['build'].__globals__,ROOT=root),patch.object(sys,'argv',argv),\
+                    patch('subprocess.check_output',side_effect=git),patch('subprocess.run',side_effect=command):
+                b['build']()
+            self.assertEqual(len(observed),2)
+            self.assertEqual(observed[1]['valuation'],{
+                'proposalId':review['proposalId'],'requestDigest':review['requestDigest'],
+                'request':{'coadministratorSlot':1,'feeCapMojos':1000}})
+            self.assertFalse((root/'.founder-input/pins.ts').exists())
+
 if __name__=='__main__':unittest.main()
+

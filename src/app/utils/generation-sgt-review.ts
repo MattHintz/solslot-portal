@@ -6,10 +6,12 @@
  */
 import { computeAddress, getBytes, hexlify, sha256 } from 'ethers';
 import { coinId } from './chia-hash';
+import { environment } from '../../environments/environment';
 import { deploymentGeneration } from './deployment-generation';
 import { asList, atom, ClvmData, joinBytes, list, pair, parseClvm, uintAtom, uncurry } from './strict-clvm';
 
 import { GENERATION_CUSTODY_MODULE_HASH } from './generation-vault-module';
+const MAINNET_CUSTODY_MODULE = '0xae8e05a93d270ac44429a1d7e44cfc3c4e5c5a036c9ea33d1766ae81fbfe1a55';
 export const GENERATION_VAULT_MODULE = GENERATION_CUSTODY_MODULE_HASH;
 export const GENERATION_SGT_MODULE = '0xa5be3ebb8efad8c257cf57f5bd7270fdfb5588f15c93619c7a56858d36f30068';
 export const GENERATION_SGT_OWNER = '0xb4581c25ba000f6531d65ef5ec66814bdcf89f163776b03a45314f68bbe0edc7';
@@ -25,7 +27,7 @@ export interface GenerationCoinSpend {
   coin: GenerationCoin['coin']; puzzleReveal: string; solution: string;
 }
 export interface GenerationSgtContext {
-  generationId: string; network: 'testnet11';
+  generationId: string; network: 'testnet11' | 'mainnet';
   bindings: {ledgerLauncherId: string; governanceLauncherId: string; reserveOwner: string; tailHash: string;
     poolLauncherId: string; bridgePolicyHash: string};
   owner: {authType: 1 | 3; publicKey: string; address: string};
@@ -134,9 +136,9 @@ function verifySnapshot(c: GenerationSgtContext,id: string,owner: string): void 
   check(node[0]===s.snapshotRoot && node[1]===s.eligibleSupply && node[2]===1_000_000,'authenticated opening supply');
 }
 
-export function inspectGenerationSgt(raw: GenerationSgtRequest, source: GenerationSgtContext, nowSeconds=Math.floor(Date.now()/1000)) {
+export function inspectGenerationSgt(raw: GenerationSgtRequest, source: GenerationSgtContext, nowSeconds=Math.floor(Date.now()/1000), network:'testnet11'|'mainnet'='testnet11') {
   const r=snapshotGenerationReview(raw),c=snapshotGenerationReview(source), gen=deploymentGeneration();
-  check(gen && gen===r.generationId && gen===c.generationId && c.network==='testnet11','frozen deployment generation');
+  check(gen && gen===r.generationId && gen===c.generationId && c.network===network && (network!=='mainnet' || environment.chiaNetwork==='mainnet' && c.selection.action==='LOCK'),'frozen deployment generation');
   const {bridgePolicyHash,...authorities}=c.bindings;
   check(Object.values(authorities).every(hash) && /^0x[0-9a-f]{64}$/.test(bridgePolicyHash),'frozen protocol bindings');
   const bls=c.owner.authType===1;
@@ -149,7 +151,7 @@ export function inspectGenerationSgt(raw: GenerationSgtRequest, source: Generati
     c.holding.current.coin.puzzleHash===holdingPuzzle(c,owner),'vault and owned holder CAT');
   const key=a(c.owner.publicKey),members=a(key.hash),mine=structure(c.vault.launcherId);
   check(hash(c.vault.identityRoot),'identity root commitment'); // Empty identity is valid for SGT.
-  const innerHash=curryHash(GENERATION_VAULT_MODULE,[mine.hash,key.hash,n(c.owner.authType).hash,members.hash,a(c.vault.identityRoot).hash,
+  const innerHash=curryHash(network==='mainnet'?MAINNET_CUSTODY_MODULE:GENERATION_VAULT_MODULE,[mine.hash,key.hash,n(c.owner.authType).hash,members.hash,a(c.vault.identityRoot).hash,
     a(c.bindings.bridgePolicyHash).hash,a(SINGLETON).hash,a(c.bindings.poolLauncherId).hash,a(LAUNCHER).hash]);
   check(c.vault.current.coin.puzzleHash===curryHash(SINGLETON,[mine.hash,innerHash]),'unchanged canonical custody');
   check(r.vaultCoinId===vaultId && r.sgtCoinId===sgtId && r.action===c.selection.action &&
@@ -166,7 +168,7 @@ export function inspectGenerationSgt(raw: GenerationSgtRequest, source: Generati
   const authorization=list([t('SGT_VAULT_AUTH_V1'),a(c.generationId),a(vaultId),a(sgtId),a(digest),n(r.expiresAt)]).hash;
   const typedData={types:{EIP712Domain:[{name:'name',type:'string'},{name:'version',type:'string'},{name:'chainId',type:'uint256'}],
     SolslotVaultSpend:[{name:'spend_case',type:'bytes32'},{name:'deed_launcher_id',type:'bytes32'},{name:'vault_coin_id',type:'bytes32'}]},
-    primaryType:'SolslotVaultSpend',domain:{name:'Solslot Vault',version:'2',chainId:11155111},
+    primaryType:'SolslotVaultSpend',domain:{name:'Solslot Vault',version:'2',chainId:network==='mainnet'?1:11155111},
     message:{spend_case:'0x67'+'00'.repeat(31),deed_launcher_id:authorization,vault_coin_id:vaultId}};
   if(bls){
     const spend=r.vaultCoinSpend;
@@ -197,8 +199,8 @@ export function inspectGenerationSgt(raw: GenerationSgtRequest, source: Generati
 export type GenerationSgtIntent=ReturnType<typeof inspectGenerationSgt>;
 
 /** Execute the exact BLS vault spend and reject any unexpected effect. */
-export function executeGenerationSgtBls(raw:GenerationSgtRequest, context:GenerationSgtContext, sdk:Record<string,any>, nowSeconds?:number):GenerationSgtIntent {
-  const intent=inspectGenerationSgt(raw,context,nowSeconds);
+export function executeGenerationSgtBls(raw:GenerationSgtRequest, context:GenerationSgtContext, sdk:Record<string,any>, nowSeconds?:number, network:'testnet11'|'mainnet'='testnet11'):GenerationSgtIntent {
+  const intent=inspectGenerationSgt(raw,context,nowSeconds,network);
   check(context.owner.authType===1 && intent.signingCoinSpends.length===1,'BLS custody');
   const spend=intent.signingCoinSpends[0],clvm=new sdk['Clvm']();
   let puzzle:any,solution:any,output:any,value:any;

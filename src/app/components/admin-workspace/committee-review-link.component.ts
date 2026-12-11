@@ -32,10 +32,29 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 export class CommitteeReviewLinkComponent {
   readonly kind = input.required<'proposal' | 'sponsorship' | 'ballot'>();
   readonly packageId = input.required<string>();
+  readonly publicationId = input<string|null>(null);
   private readonly document = inject(DOCUMENT);
   readonly url = computed(() => {
     const id = this.packageId();
     if (!/^0x[0-9a-f]{64}$/.test(id)) return null;
+    const publication = this.publicationId();
+    if (publication !== null) {
+      if (!/^0x[0-9a-f]{64}$/.test(publication)) return null;
+      // A private valuation build can share the founder base href while being
+      // served at its own path. Return to the page the operator actually selected.
+      const link = new URL(this.document.URL);
+      link.search = '';
+      link.hash = '';
+      link.searchParams.set('review', publication);
+      if (this.kind() === 'proposal') {
+        if (id !== publication) return null;
+        link.hash = 'approvals';
+      } else {
+        link.searchParams.set('ballot', id);
+        link.hash = 'committee';
+      }
+      return link.href;
+    }
     const link = new URL('admin/login', this.document.baseURI);
     // The access gateway receives the return path even when the recipient needs to sign in.
     const section = this.kind() === 'proposal' ? 'admin-review-' : 'holder-review-';

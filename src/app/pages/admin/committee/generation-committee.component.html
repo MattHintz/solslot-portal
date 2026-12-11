@@ -137,10 +137,10 @@
       }
       @if(s.proposal; as p){
         <article class="proposal">
-          <p class="eyebrow">{{proposalLabel(p.kind)}}</p><h3>{{p.yesWeight | number}} of {{p.requiredVotes | number}} SGT required</h3>
-          <solslot-generation-asset-intent [bill]="p" />
-          <progress [value]="p.yesWeight" [max]="p.eligibleSupply" aria-label="Confirmed yes votes"></progress>
-          <p>Opening eligible supply: {{p.eligibleSupply | number}} SGT. This denominator stays fixed for this proposal.</p>
+          <p class="eyebrow">{{proposalLabel(p.kind)}}</p>
+          <solslot-holder-vote-tally [yesWeight]="p.yesWeight" [requiredVotes]="p.requiredVotes" [eligibleSupply]="p.eligibleSupply">
+            <solslot-generation-asset-intent [bill]="p" />
+          </solslot-holder-vote-tally>
           @if(p.votingClosesAt; as closes){<p class="deadline"><strong>Voting closes {{closes * 1000 | date:'MMM d, h:mm:ss a'}}</strong></p>}
           @else {<p>Waiting for the confirmed opening timestamp. The one-hour window is measured on chain.</p>}
           @if(votingClosed()){<p>The displayed voting window has ended. Finalization still requires chain confirmation.</p>}

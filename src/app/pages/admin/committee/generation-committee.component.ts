@@ -10,6 +10,7 @@ import { AdminRefreshStatusComponent } from '../../../components/admin-workspace
 import { GenerationConsentsComponent } from './generation-consents.component';
 import { GenerationBallotsComponent } from './generation-ballots.component';
 import { GenerationConsentReview } from '../../../services/generation-consent.service';
+import {HolderVoteTally} from './holder-ballot-controls';
 import { GenerationAssetIntentComponent } from '../../../components/admin-workspace/generation-asset-intent.component';
 import { statuteReviewBill,redemptionReviewBill } from '../../../utils/generation-governed-bill';
 import { GenerationSolsBatchesComponent } from '../../../components/admin-workspace/generation-sols-batches.component';
@@ -17,7 +18,7 @@ import { GenerationRewardsFormComponent } from '../../../components/admin-worksp
 
 @Component({
   selector:'solslot-generation-committee', standalone:true,
-  imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationConsentsComponent,GenerationBallotsComponent,GenerationAssetIntentComponent,GenerationRewardsFormComponent,GenerationSolsBatchesComponent],providers:[AdminStatusRefresh],
+  imports:[CommonModule,RouterLink,AdminRefreshStatusComponent,GenerationConsentsComponent,GenerationBallotsComponent,GenerationAssetIntentComponent,HolderVoteTally,GenerationRewardsFormComponent,GenerationSolsBatchesComponent],providers:[AdminStatusRefresh],
   templateUrl:'./generation-committee.component.html',styleUrl:'./generation-committee.component.scss',
   changeDetection:ChangeDetectionStrategy.OnPush,
 })

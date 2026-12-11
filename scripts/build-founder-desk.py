@@ -44,9 +44,57 @@ def confirmed_selection(preparation_raw, anchor_raw, prep_sha, anchor_sha, relea
         raise ValueError('Invalid confirmed mainnet authority or founder identities')
     return {'generation':p['generationId'],'anchor':anchor_sha,'preparation':prep_sha,'source':source,'authority':authority,'identities':ids,'daily':daily}
 
+def valuation_selection(raw, expected_sha256, confirmed):
+    """Bind the private valuation screen to one independently pinned saved review.
+
+    This selects build inputs only. The browser still reconstructs the complete
+    live consent and wallet spend before signing; no receipt is a chain proof.
+    """
+    def digest(value):
+        return isinstance(value,str) and re.fullmatch(r'0x[0-9a-f]{64}',value) and int(value[2:],16)!=0
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError('Duplicate valuation review field')
+            value[key]=item
+        return value
+    def safe_json(value):
+        if isinstance(value,dict):return all(safe_json(item) for item in value.values())
+        if isinstance(value,list):return all(map(safe_json,value))
+        if type(value) is int:return abs(value)<=2**53-1
+        return value is None or type(value) in (str,bool)
+    if not (isinstance(confirmed,dict) and len(raw)<=2**20 and isinstance(expected_sha256,str) and
+            re.fullmatch(r'[0-9a-f]{64}',expected_sha256) and hashlib.sha256(raw).hexdigest()==expected_sha256):
+        raise ValueError('Valuation review requires confirmed Mainnet pins and its independent SHA-256')
+    review=json.loads(raw,object_pairs_hook=unique)
+    if not isinstance(review,dict) or not safe_json(review):raise ValueError('Invalid valuation review JSON')
+    request=review.get('request');proposal=review.get('proposal')
+    if not isinstance(request,dict) or not isinstance(proposal,dict):raise ValueError('Missing valuation request or proposal')
+    statute=request.get('statutes')
+    if not isinstance(statute,dict):raise ValueError('Missing collection valuation terms')
+    canonical=json.dumps(request,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode('utf-8')
+    if not (review.get('network')=='mainnet' and review.get('generationId')==request.get('generationId')==confirmed.get('generation') and
+            digest(confirmed.get('generation')) and review.get('sourceManifestHash')==confirmed.get('source') and digest(confirmed.get('source')) and
+            review.get('authorityLauncherId')==confirmed.get('authority') and digest(confirmed.get('authority')) and
+            review.get('identityLauncherIds')==confirmed.get('identities') and len(confirmed.get('identities',[]))==3 and
+            all(map(digest,confirmed['identities'])) and review.get('kind')==request.get('kind')=='PUBLICATION_APPROVAL' and
+            request.get('proposalKind')==proposal.get('kind')=='STATUTES' and statute.get('recordKind')=='COLLECTION' and
+            {key:value for key,value in statute.items() if key!='currentRecords'}==proposal.get('statutes') and
+            digest(review.get('proposalId')) and review.get('requestDigest')=='0x'+hashlib.sha256(canonical).hexdigest() and
+            type(request.get('coadministratorSlot')) is int and request['coadministratorSlot'] in (1,2) and
+            review.get('coadministratorSlot')==request['coadministratorSlot'] and
+            type(request.get('feeCapMojos')) is int and 0<=request['feeCapMojos']<=1_000_000_000 and
+            review.get('feeCapMojos')==str(request['feeCapMojos']) and
+            type(review.get('votingSeconds')) is int and review['votingSeconds']==request.get('votingSeconds',259200)==259200):
+        raise ValueError('Valuation review differs from the confirmed Mainnet generation or reviewed request')
+    return {'proposalId':review['proposalId'],'requestDigest':review['requestDigest'],
+            'request':{'coadministratorSlot':request['coadministratorSlot'],'feeCapMojos':request['feeCapMojos']}}
+
 def build():
     p=argparse.ArgumentParser(); p.add_argument('evidence',type=Path); p.add_argument('sha256')
     p.add_argument('--preparation',type=Path);p.add_argument('--preparation-hash');p.add_argument('--anchor',type=Path);p.add_argument('--anchor-hash')
+    p.add_argument('--valuation-review',type=Path,help='Saved Mainnet collection publication review, independently reviewed for this private desk')
+    p.add_argument('--valuation-review-sha256',help='Independent SHA-256 pin for the exact saved review bytes')
     args=p.parse_args()
     git=lambda *v:subprocess.check_output(['git',*v],cwd=ROOT,text=True).strip()
     if git('status','--porcelain','--untracked-files=normal'):raise ValueError('Build a clean reviewed revision')
@@ -57,6 +105,11 @@ def build():
         if not all(optional) or pins['chain']!=8453:raise ValueError('Both confirmed files and exact hashes on Base mainnet are required')
         with args.preparation.open('rb') as f, args.anchor.open('rb') as g:
             pins['confirmed']=confirmed_selection(f.read(131073),g.read(2200001),args.preparation_hash,args.anchor_hash,raw)
+    if args.valuation_review or args.valuation_review_sha256:
+        if not args.valuation_review or not args.valuation_review_sha256 or 'confirmed' not in pins:
+            raise ValueError('Valuation build requires its saved review, exact SHA-256 and confirmed Mainnet evidence')
+        with args.valuation_review.open('rb') as f:
+            pins['valuation']=valuation_selection(f.read(2**20+1),args.valuation_review_sha256,pins['confirmed'])
     out=ROOT/'.founder-input';out.mkdir(exist_ok=True)
     generated=out/'pins.ts'
     with generated.open('x') as f:f.write('export const pins = '+json.dumps(pins)+';\n')
@@ -66,3 +119,4 @@ def build():
         subprocess.run(['./node_modules/.bin/ng','build','--configuration','mainnet-founders'],cwd=ROOT,check=True)
     finally:generated.unlink()
 if __name__=='__main__':build()
+

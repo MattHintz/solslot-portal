@@ -1,0 +1,151 @@
+import {Wallet,getBytes,hexlify,sha256,toUtf8Bytes} from 'ethers';
+import {AugSchemeMPL} from 'chia-bls';
+import {EvmWalletService} from './app/services/evm-wallet.service';
+import {MAINNET_AD,canonicalConsent} from './app/utils/generation-consent-review';
+import {TestBed} from '@angular/core/testing';
+import {provideHttpClient} from '@angular/common/http';
+import {HttpTestingController,provideHttpClientTesting} from '@angular/common/http/testing';
+import {environment} from './environments/environment';
+import {MainnetHolderDesk,validateSunnymeadeHoldings} from './mainnet-holder-desk.component';
+import {validateGenerationBallot} from './app/utils/generation-ballot-review';
+import {GenerationBallotReview} from './app/services/generation-ballot.service';
+import {executeGenerationSgtBls} from './app/utils/generation-sgt-review';
+import {NativeFounderWallet} from './app/services/native-founder-wallet.service';
+import {initializeVerifiedChiaRuntime,verifiedChiaRuntime} from './app/utils/verified-chia-runtime';
+import vector from './mainnet-sunnymeade-holder.fixture.json';
+
+function review(source:typeof vector.review|typeof vector.cast=vector.review){
+  const r=structuredClone(source) as any;
+  for(const h of r.holders)h.context.selection.snapshotProof=h.context.selection.snapshotProof.map((i:number)=>vector.branches[i]);
+  return r as GenerationBallotReview;
+}
+describe('Sunnymeade Mainnet holder wallet review',()=>{
+  const v=review(),scope={generation:v.generationId,proposal:v.proposalId,publication:v.request.consentPackageId!,feeCapMojos:v.request.feeCapMojos};
+  const runtime=environment.solslotProtocol as typeof environment.solslotProtocol & {generationId?:string};
+  let network:any,generation:string|undefined;
+  beforeEach(()=>{
+    network=environment.chiaNetwork;generation=runtime.generationId;
+    Object.assign(environment,{chiaNetwork:'mainnet'});runtime.generationId=v.generationId;
+    spyOn(Date,'now').and.returnValue(v.createdAt*1000+1000);
+    TestBed.configureTestingModule({imports:[MainnetHolderDesk],providers:[provideHttpClient(),provideHttpClientTesting()]});
+  });
+  afterEach(()=>{Object.assign(environment,{chiaNetwork:network});if(generation===undefined)delete runtime.generationId;else runtime.generationId=generation;});
+  it('reconstructs the simulator proposal, both owner effects and the Sage CLVM spend',async()=>{
+    const checked=validateGenerationBallot(review(),scope);
+    expect(checked.selectedWeight).toBe(20000);expect(checked.requiredVotes).toBe(15000);
+    const [evm,bls]=checked.holders;
+    expect(evm.request.typedData.domain.chainId).toBe(1);
+    await initializeVerifiedChiaRuntime();
+    expect(executeGenerationSgtBls(bls.request,bls.context,verifiedChiaRuntime(),checked.createdAt,'mainnet').sgtAmount).toBe(10000);
+  });
+  it('accepts the confirmed CAST_VOTE with the shorter wallet expiry inside the 72-hour voting window',()=>{
+    const cast=review(vector.cast);
+    const validated=validateGenerationBallot(cast,{...scope,proposal:cast.proposalId});
+    expect(validated.kind).toBe('CAST_VOTE');expect(validated.request.consentPackageId).toBeNull();
+    expect(validated.expiresAt-validated.createdAt).toBe(86400);
+    expect(validated.expiresAt).toBeLessThan(validated.votingClosesAt!);
+    expect(validated.selectedWeight).toBe(10000);
+    expect(()=>validateGenerationBallot({...cast,votingClosesAt:cast.expiresAt-1},{...scope,proposal:cast.proposalId})).toThrow();
+  });
+  it('uses the simulator EVM owner to sign the exact Ethereum Mainnet custody message',async()=>{
+    const row=v.holders[0],evm=TestBed.inject(EvmWalletService),account=new Wallet('0x'+'01'.repeat(32));
+    let chain='0x2105',signed=0;
+    const provider={request:async({method,params}:any)=>{
+      if(['eth_accounts','eth_requestAccounts'].includes(method))return [account.address];
+      if(method==='eth_chainId')return chain;
+      if(method==='wallet_switchEthereumChain'){expect(params[0].chainId).toBe('0x1');chain='0x1';return null;}
+      expect(method).toBe('eth_signTypedData_v4');const typed=JSON.parse(params[1]);const {EIP712Domain,...types}=typed.types;
+      expect(Number(typed.domain.chainId)).toBe(1);expect(typed.message).toEqual(row.request.typedData.message);
+      signed++;return account.signTypedData(typed.domain,types,typed.message);
+    }};
+    await evm.connectInjected(provider);const check=jasmine.createSpy().and.resolveTo(undefined);
+    const signature=await evm.signGenerationSgt(row.request,row.context,check,'mainnet');
+    expect(signature.length).toBe(132);expect(check.calls.count()).toBe(2);expect(signed).toBe(1);
+  });
+  it('asks Sage to sign only the verified Mainnet vault spend and verifies the Mainnet BLS domain',async()=>{
+    const row=v.holders[1],native=TestBed.inject(NativeFounderWallet),owner=row.context.owner.publicKey;
+    const key=AugSchemeMPL.keyGen(new Uint8Array(32).fill(73));
+    const message=row.authorizationHash+row.request.vaultCoinId.slice(2)+MAINNET_AD.slice(2);
+    const signature=hexlify(AugSchemeMPL.sign(key,getBytes(message)).toBytes());
+    const cs={topic:'local-only',expiry:v.expiresAt,namespaces:{chia:{accounts:['chia:mainnet:42'],
+      methods:['chip0002_getPublicKeys','chip0002_signMessage','chip0002_signCoinSpends'],events:[]}}};
+    const client={session:{get:()=>cs},connect:async()=>({uri:'wc:synthetic-local-only',approval:async()=>cs}),disconnect:async()=>undefined,
+      request:async({request,chainId}:any)=>{
+        expect(chainId).toBe('chia:mainnet');if(request.method==='chip0002_getPublicKeys')return [owner.slice(2)];
+        expect(request.method).toBe('chip0002_signCoinSpends');const spend=row.request.vaultCoinSpend!;
+        expect(request.params).toEqual({coinSpends:[{coin:{parent_coin_info:spend.coin.parentCoinInfo,puzzle_hash:spend.coin.puzzleHash,
+          amount:1},puzzle_reveal:spend.puzzleReveal,solution:spend.solution}],partialSign:false});return signature.slice(2);
+      }};
+    spyOn<any>(native,'transport').and.callFake(async()=>{(native as any).client=client;return client;});
+    const wallet=await native.connect('sage','',true);
+    expect(await native.signSunnymeadeLock(wallet,row.request,row.context,async()=>{})).toBe(signature);
+    native.reset();
+  });
+  it('rejects a different published proposal, custody domain, holding, duration or fee',()=>{
+    for(const change of [
+      (r:GenerationBallotReview)=>r.holders[0].request.typedData.domain.chainId=8453,
+      (r:GenerationBallotReview)=>r.holders[0].context.network='testnet11',
+      (r:GenerationBallotReview)=>r.holders[1].request.outputs[0].amount--,
+      (r:GenerationBallotReview)=>r.votingSeconds=3600,
+      (r:GenerationBallotReview)=>r.request.feeCapMojos++,
+    ]){const r=review();change(r);expect(()=>validateGenerationBallot(r,scope)).toThrow();}
+    expect(()=>validateGenerationBallot(review(),{...scope,proposal:scope.publication})).toThrow();
+  });
+  function start(){
+    const f=TestBed.createComponent(MainnetHolderDesk),c=f.componentInstance,owner=v.holders[1].context.owner;
+    f.componentRef.setInput('scope',scope);f.componentRef.setInput('session',{wallet:'chia_bls:'+owner.publicKey,key:owner.publicKey,expires:v.expiresAt,token:'test-holder-session',remote:false});
+    f.componentRef.setInput('wallets',[]);f.componentRef.setInput('linkedBallot',v.packageId);
+    f.detectChanges();
+    const http=TestBed.inject(HttpTestingController),url=environment.faucetApi+'/valuation/admin/generation/consents/'+scope.publication+'/holder-ballots/'+v.packageId;
+    return {f,c,http,url};
+  }
+  async function until(predicate:()=>boolean){for(let i=0;i<100&&!predicate();i++)await new Promise(r=>setTimeout(r,5));expect(predicate()).toBeTrue();}
+  it('restores the exact review without prompting and records only the explicitly chosen owner’s SGT',async()=>{
+    const native=TestBed.inject(NativeFounderWallet);
+    const sign=spyOn(native,'signSunnymeadeLock').and.callFake(async (_wallet,_request,_context,recheck)=>{await recheck();return '0x'+'12'.repeat(96);});
+    const {f,c,http,url}=start(),load=http.expectOne(url);expect(load.request.headers.get('Authorization')).toBe('Bearer test-holder-session');
+    load.flush(review());await until(()=>!c.busy());f.detectChanges();
+    expect(sign).not.toHaveBeenCalled();expect(f.nativeElement.querySelector('solslot-holder-authorization-row')).toBeTruthy();
+    expect(f.nativeElement.querySelector('solslot-generation-asset-intent').textContent).toContain('Proposed terms');
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Review SGT lock in Sage');button.click();
+    http.expectOne(url).flush(review());await until(()=>sign.calls.count()>0);
+    http.expectOne(url+'/check-inputs').flush({packageId:v.packageId,generationId:v.generationId,unchanged:true});
+    await new Promise(r=>setTimeout(r,5));
+    const write=http.expectOne(url+'/sign'),coinId=v.holders[1].request.sgtCoinId;
+    expect(write.request.body).toEqual({coinId,signature:'0x'+'12'.repeat(96)});
+    write.flush({...review(),signatures:[{coinId,signedAt:v.createdAt+1}]});await until(()=>!c.busy());
+    expect(c.review()?.signatures[0].coinId).toBe(coinId);http.verify();
+  });
+  it('prepares only the explicitly selected complete coins and saves a resumable, token-free URL',async()=>{
+    const {f,c,http,url}=start();
+    http.expectOne(url).flush(review());await until(()=>!c.busy());const base=url.slice(0,url.lastIndexOf('/'));
+    const loading=c.load();
+    const holdings=v.holders.map((row,i)=>({name:'Fixture '+i,coinId:row.request.sgtCoinId,vaultLauncherId:row.context.vault.launcherId,
+      ownerPuzzleHash:row.request.outputs[0].owner,amount:row.context.holding.current.coin.amount}));
+    http.expectOne(base+'/holdings').flush({generationId:v.generationId,network:'mainnet',checkedAt:v.createdAt,kind:v.kind,
+      expectedInputs:v.request.expectedInputs,scope:'FROZEN_GENESIS_ROSTER',truncated:false,proposalId:v.proposalId,
+      consentPackageId:scope.publication,snapshotRoot:v.snapshotRoot,eligibleSupply:v.eligibleSupply,votingClosesAt:null,
+      feeCapMojos:v.request.feeCapMojos,holdings});await loading;
+    expect(c.canPrepare()).toBeFalse();for(const h of holdings)c.toggle(h.coinId,true);expect(c.weight()).toBe(20000);
+    const replace=spyOn(history,'replaceState'),preparing=c.prepare(),write=http.expectOne(base+'/prepare');
+    const request=write.request.body;expect(request.selected).toEqual(v.request.selected);expect(request.feeCapMojos).toBe(v.request.feeCapMojos);
+    write.flush({...review(),request,requestDigest:sha256(toUtf8Bytes(canonicalConsent(request)))});
+    await preparing;expect(c.review()?.packageId).toBe(v.packageId);
+    const link=String(replace.calls.mostRecent().args[2]);expect(link).toContain('ballot='+v.packageId+'#committee');
+    expect(link).not.toContain('test-holder-session');http.verify();f.destroy();
+  });
+  it('drops a saved response after the authenticated session changes',async()=>{
+    const {f,c,http,url}=start();
+    f.componentRef.setInput('session',{...c.session(),token:'different-session'});f.detectChanges();
+    http.expectOne(url).flush(review());await until(()=>!c.busy());
+    expect(c.review()).toBeNull();expect(c.error()).toBeTruthy();http.verify();
+  });
+  it('checks catalog network, clock, scoped booking and fee before selection',()=>{
+    const c={network:'mainnet',generationId:v.generationId,proposalId:v.proposalId,scope:'FROZEN_GENESIS_ROSTER',kind:'OPEN_PROPOSAL',
+      checkedAt:v.createdAt,consentPackageId:scope.publication,snapshotRoot:v.snapshotRoot,eligibleSupply:v.eligibleSupply,votingClosesAt:null,
+      expectedInputs:v.request.expectedInputs,feeCapMojos:v.request.feeCapMojos,holdings:[],truncated:false} as const;
+    expect(validateSunnymeadeHoldings(c as any,scope,v.createdAt).kind).toBe('OPEN_PROPOSAL');
+    for(const invalid of [{...c,feeCapMojos:-1},{...c,proposalId:scope.publication},{...c,network:'testnet11'},{...c,checkedAt:v.createdAt-200}])
+      expect(()=>validateSunnymeadeHoldings(invalid as any,scope,v.createdAt)).toThrow();
+  });
+});
