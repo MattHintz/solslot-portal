@@ -28,11 +28,13 @@ const uint=(value:unknown):value is number=>typeof value==='number' && Number.is
 function verify(value:unknown):asserts value{
   if(!value)throw new Error('The holder session, proposal or confirmed holdings changed. Reload the review.');
 }
+import {ballotFee,openingSponsor} from "./app/utils/sunnymeade-opening-sponsor";
+
 export function validateSunnymeadeHoldings(raw:Catalog,scope:MainnetBallotScope,at:number):Catalog{
   const c=snapshotGenerationReview(raw);
   verify(c.network==='mainnet' && c.generationId===scope.generation && c.proposalId===scope.proposal &&
     c.scope==='FROZEN_GENESIS_ROSTER' && uint(c.checkedAt) && Math.abs(c.checkedAt-at)<=90 &&
-    uint(c.feeCapMojos) && c.feeCapMojos===scope.feeCapMojos && c.feeCapMojos<=1_000_000_000 &&
+    uint(c.feeCapMojos) && c.feeCapMojos===ballotFee(scope,c.kind) &&
     (c.kind==='OPEN_PROPOSAL'?c.consentPackageId===scope.publication && c.votingClosesAt===null:
       c.kind==='CAST_VOTE' && c.consentPackageId===null && uint(c.votingClosesAt) && c.votingClosesAt>at) &&
     uint(c.eligibleSupply) && c.eligibleSupply>0 && c.eligibleSupply<=1_000_000 && mainnetDigest(c.snapshotRoot) &&
@@ -131,7 +133,7 @@ export class MainnetHolderDesk implements OnInit {
   signed(r:GenerationBallotReview,coinId:string){return r.signatures.some(s=>s.coinId===coinId);}
   canSign(review:GenerationBallotReview,index:number){
     const s=this.session(),row=review.holders[index];
-    return s.expires>now() && review.expiresAt>now() && review.stage==='AWAITING_HOLDER_SIGNATURES' &&
+    return (review.request.feeCapMojos!==openingSponsor.fee || (openingSponsor.terms?.expiresAt??0)>now()) && s.expires>now() && review.expiresAt>now() && review.stage==='AWAITING_HOLDER_SIGNATURES' &&
       row?.context.owner.publicKey===s.key && !review.signatures.some(v=>v.coinId===row.request.sgtCoinId);
   }
   async sign(index:number,wallet?:BrowserWallet){await this.run(async s=>{

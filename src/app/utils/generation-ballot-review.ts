@@ -50,7 +50,9 @@ export function validateHolderCatalog(source:HolderCatalog):HolderCatalog {
   return c;
 }
 
-export interface MainnetBallotScope {generation:string; proposal:string; publication:string; feeCapMojos:number;}
+import {ballotFee, openingSponsor} from "./sunnymeade-opening-sponsor";
+
+export interface MainnetBallotScope {publicationDigest?:string; generation:string; proposal:string; publication:string; feeCapMojos:number;}
 export function validateGenerationBallot(source:GenerationBallotReview, main?:MainnetBallotScope):GenerationBallotReview {
   // Validate each proof separately; 32 legitimate sparse proofs exceed the
   // per-object node budget and must not make an unbounded aggregate clone.
@@ -63,7 +65,7 @@ export function validateGenerationBallot(source:GenerationBallotReview, main?:Ma
     uint(r.createdAt) && r.createdAt>0 && uint(r.expiresAt) && r.expiresAt>r.createdAt && r.expiresAt<=r.createdAt+86400 &&
     hash(r.proposalId) && hash(r.snapshotRoot) && uint(r.proposalNonce) && uint(r.eligibleSupply) && r.eligibleSupply>0 && r.eligibleSupply<=1_000_000 &&
     r.requiredVotes===Math.ceil(r.eligibleSupply/2) && uint(r.selectedWeight) && r.selectedWeight>0 && r.selectedWeight<=r.eligibleSupply &&
-    /^\d{1,10}$/.test(r.feeCapMojos) && BigInt(r.feeCapMojos)<=1_000_000_000n && req && req.kind===r.kind &&
+    ((/^\d{1,10}$/.test(r.feeCapMojos) && BigInt(r.feeCapMojos)<=1_000_000_000n) || (main && ballotFee(main,r.kind)===openingSponsor.fee && r.feeCapMojos===String(openingSponsor.fee) && req?.selected?.length===1 && req.selected[0].coinId===openingSponsor.holding)) && req && req.kind===r.kind &&
     req.generationId===r.generationId && req.proposalId===r.proposalId && String(req.feeCapMojos)===r.feeCapMojos &&
     /^[a-zA-Z0-9_:-]{1,128}$/.test(req.requestKey) && sha256(toUtf8Bytes(canonicalConsent(req)))===r.requestDigest &&
     Object.keys(req.expectedInputs.components??{}).length===0 && ['registry','governance','holdings'].every(k=>hash(req.expectedInputs[k as 'registry'])) &&
@@ -74,7 +76,7 @@ export function validateGenerationBallot(source:GenerationBallotReview, main?:Ma
   if(main)check(environment.chiaNetwork==='mainnet' && main.generation===r.generationId && main.proposal===r.proposalId &&
     hash(main.publication) && r.proposal.kind==='STATUTES' && r.proposal.statutes?.recordKind==='COLLECTION' &&
     r.proposal.statutes.record[1]===87_000_000_000 && r.proposal.statutes.record[2]===87_000_000_000 && r.votingSeconds===259200 &&
-    (r.kind!=='OPEN_PROPOSAL' || req.consentPackageId===main.publication) && uint(main.feeCapMojos) && req.feeCapMojos===main.feeCapMojos);
+    (r.kind!=='OPEN_PROPOSAL' || req.consentPackageId===main.publication) && uint(main.feeCapMojos) && req.feeCapMojos===ballotFee(main,r.kind));
   const p=r.proposal,bill=reconstructGovernedBill(p,environment.solslotProtocol.generationHolderBindings.reserveOwner);
   check(bill.hash===p.billHash && list([t(main?'HOLDER_PROPOSAL_V2':'HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.proposalNonce),bill,
     list([a(r.snapshotRoot),n(r.eligibleSupply),n(1_000_000)]),...(main?[n(r.votingSeconds!)]:[])]).hash===r.proposalId);

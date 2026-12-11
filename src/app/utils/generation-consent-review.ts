@@ -1,4 +1,5 @@
 /** Reconstruct the human-reviewed action before any administrator prompt. */
+import {openingSponsor, sponsoredPublication} from './sunnymeade-opening-sponsor';
 import { getBytes,sha256,toUtf8Bytes,TypedDataEncoder } from 'ethers';
 import { environment } from '../../environments/environment';
 import type { GenerationConsentReview } from '../services/generation-consent.service';
@@ -52,7 +53,7 @@ export function validateSelectedConsent(source:GenerationConsentReview,main?:Con
     ['AWAITING_APPROVALS','READY','EXPIRED'].includes(r.stage) && [1,2].includes(r.coadministratorSlot) &&
     uint(r.createdAt) && r.createdAt>0 && r.expiresAt===r.createdAt+86400 && uint(r.authorityVersion) && r.authorityVersion>0 &&
     uint(r.governanceNonce) && uint(r.pauseEpoch) && uint(r.eligibleSupply) && r.eligibleSupply<=1_000_000 &&
-    r.eligibleTotal===1_000_000 && hash(r.holdingsRoot) && /^\d{1,10}$/.test(r.feeCapMojos) && BigInt(r.feeCapMojos)<=1_000_000_000n);
+    r.eligibleTotal===1_000_000 && hash(r.holdingsRoot) && ((/^\d{1,10}$/.test(r.feeCapMojos) && BigInt(r.feeCapMojos)<=1_000_000_000n) || (main && sponsoredPublication(r.requestDigest,gen,r.proposalId) && r.feeCapMojos===String(openingSponsor.fee))));
   check([r.authorityLauncherId,r.authorityCoinId,r.authorityPuzzleHash,r.authorityInnerHash,r.sourceManifestHash,
     r.targetPuzzleHash,r.authorityDelegatedHash,...Object.values(r.expectedInputs).filter(v=>typeof v==='string')].every(hash));
   const req=r.request;

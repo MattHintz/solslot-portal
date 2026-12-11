@@ -4,6 +4,7 @@ import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {DatePipe} from '@angular/common';
 import {firstValueFrom,timeout} from 'rxjs';
 import {computeAddress,getAddress} from 'ethers';
+import {openingSponsor} from './app/utils/sunnymeade-opening-sponsor';
 import {pins} from './environments/founder-build-pins';
 import {environment} from './environments/environment';
 import {NativeFounderWallet,mainnetDigest} from './app/services/native-founder-wallet.service';
@@ -53,6 +54,7 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
 export class ConfirmedAdmin {
   readonly remote=inject(MainnetBaseWalletConnect);readonly native=inject(NativeFounderWallet);readonly evm=inject(EvmWalletService);
   readonly config=operationalPins;readonly busy=signal(false);readonly error=signal('');readonly notice=signal('');readonly wallets=signal<BrowserWallet[]>([]);
+  readonly sponsor=openingSponsor;
   readonly valuation=(pins as {valuation?:ValuationConfig}).valuation;
   readonly rows=signal<GenerationConsentReview[]>([]);readonly chosen=signal<GenerationConsentReview|null>(null);
   readonly seat=signal<number|null>(null);
@@ -66,7 +68,7 @@ export class ConfirmedAdmin {
   holderScope(){
     const v=this.valuation,generation=this.config()?.generation,publication=this.linkedPackage;
     if(!generation || !mainnetDigest(publication) || !v || !mainnetDigest(v.proposalId) || !Number.isSafeInteger(v.request.feeCapMojos))return null;
-    return {generation,publication,proposal:v.proposalId,feeCapMojos:v.request.feeCapMojos};
+    return {generation,publication,publicationDigest:v.requestDigest,proposal:v.proposalId,feeCapMojos:v.request.feeCapMojos};
   }
   readonly linkedPackage=new URLSearchParams(location.search).get('review');
   readonly showBatches=signal(false);
@@ -205,7 +207,7 @@ export class ConfirmedAdmin {
   label(r:GenerationConsentReview){return this.valuation?'1212 Sunnymeade valuation':r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
   myChallenge(r:GenerationConsentReview){return r.challenges.find(c=>c.slot===this.session?.slot&&c.publicKey===this.session?.key);}
   details(r:GenerationConsentReview){return JSON.stringify(r.request,null,2);}
-  canSign(r:GenerationConsentReview){const s=this.session;return !!s && s.expires>now() && r.expiresAt>now() && r.stage==='AWAITING_APPROVALS' &&
+  canSign(r:GenerationConsentReview){const s=this.session;return !!s && (r.requestDigest!==this.sponsor.publicationDigest || (this.sponsor.terms?.expiresAt??0)>now()) && s.expires>now() && r.expiresAt>now() && r.stage==='AWAITING_APPROVALS' &&
       r.challenges.some(c=>c.slot===s.slot&&c.publicKey===s.key)&&!r.signatures.some(x=>x.slot===s.slot);}
   signLabel(){return this.session?.wallet.startsWith('chia_bls:')?'Review transaction in Sage':this.session?.remote?'Review approval in paired Base wallet':'Review Chia approval in Base wallet';}
   async sign(){await this.run(async()=>{
