@@ -1,0 +1,128 @@
+<section aria-labelledby="community-title" [attr.aria-busy]="busy">
+  <header class="line">
+    <h2 id="community-title">Updates &amp; discussion</h2>
+    @if (!editor) {
+      <div class="actions">
+        <button type="button" (click)="load()" [disabled]="busy || !!review">Refresh</button>
+        <button type="button" class="primary" (click)="openEditor(false)" [disabled]="busy || stale || dirty">New property</button>
+      </div>
+    }
+  </header>
+  @if (editor) {
+    <solslot-property-editor [draft]="editor" [request]="request" (saved)="pageSaved($event)"
+      (closeEditor)="editor = null" />
+  } @else {
+  @if (projects.length > 1) {
+    <label>Property
+      <select [ngModel]="project" (ngModelChange)="load(null, $event)" [disabled]="busy || dirty">
+        @for (p of projects; track p.id) { <option [value]="p.id">{{ p.name }}</option> }
+      </select>
+    </label>
+  } @else if (projectName) { <p class="property">{{ projectName }}</p> }
+  @if (error) { <p role="alert">{{ error }}</p> }
+  <div role="status">{{ busy ? 'Checking the project record…' : notice }}</div>
+  @if (feed; as data) {
+    <div class="line">
+      @if (data.page; as page) {
+        <strong>{{ page.published ? page.draft ? 'Published · Draft changes' : 'Published' : 'Draft · Private' }}</strong>
+        <button type="button" (click)="openEditor(true)" [disabled]="busy || dirty || stale">Edit property</button>
+      }
+      @if (publicUrl) { <a [href]="publicUrl" target="_blank" rel="noopener noreferrer">Open property ↗</a> }
+    </div>
+    <nav aria-label="Property activity">
+      <button type="button" [attr.aria-pressed]="tab === 'updates'" [disabled]="busy || dirty" (click)="tab = 'updates'">Updates</button>
+      @if (!data.page || data.page.published) {
+      <button type="button" [attr.aria-pressed]="tab === 'discussion'" [disabled]="busy || dirty" (click)="tab = 'discussion'">Discussion @if (reported) { · {{ reported }} reported }</button>
+      }
+    </nav>
+    @if (tab === 'updates') {
+      @if (data.page && !data.page.published) {
+        <p class="hint">Updates stay private until you publish this property.</p>
+      } @else if (data.page?.draft) {
+        <p class="hint">Updates appear on the published page immediately. Draft page changes stay private.</p>
+      }
+      <fieldset [disabled]="busy || !!review">
+        <legend>{{ entry.id ? 'Edit update' : 'New update' }}</legend>
+        <div class="pair">
+          <label>Date<input type="date" [(ngModel)]="entry.date" required></label>
+          <label>Status<select [(ngModel)]="entry.status">
+            <option value="completed">Completed</option><option value="in-progress">In progress</option><option value="upcoming">Upcoming</option>
+          </select></label>
+        </div>
+        <label>Title<input maxlength="100" [(ngModel)]="entry.title" required></label>
+        <label>Project update<textarea rows="4" maxlength="1500" [(ngModel)]="entry.detail" required></textarea></label>
+        <p class="hint">Include confirmed project facts only. Leave out private details and changes to financial terms.</p>
+        @if (!review) {
+          <div class="actions">
+            <button type="button" class="primary" (click)="previewUpdate()" [disabled]="stale || !validEntry">Review update</button>
+            @if (dirty) { <button type="button" (click)="cancel()">Discard draft</button> }
+          </div>
+        }
+      </fieldset>
+      @if (review; as change) {
+        @if (change.action === 'publish') {
+          <div class="review">
+            <strong>{{ data.page && !data.page.published ? 'Draft preview' : 'Public preview' }} · {{ projectName }}</strong>
+            <p>{{ change.entry.date }} · {{ change.entry.status }}</p>
+            <h3>{{ change.entry.title }}</h3><p class="copy">{{ change.entry.detail }}</p>
+            <div class="actions">
+              <button type="button" class="primary" [disabled]="busy" (click)="confirm()">{{ data.page && !data.page.published ? 'Save update' : 'Publish update' }}</button>
+              <button type="button" [disabled]="busy" (click)="review = null">Keep editing</button>
+            </div>
+          </div>
+        }
+      }
+      <h3>{{ data.page && !data.page.published ? 'Draft updates' : 'Published updates' }}</h3>
+      @for (item of data.entries; track item.id) {
+        <article>
+          <span class="hint">{{ item.date }} · {{ item.status }}</span>
+          <h4>{{ item.title }}</h4><p class="copy">{{ item.detail }}</p>
+          <button type="button" [disabled]="busy || stale || dirty" (click)="edit(item)">Edit update</button>
+        </article>
+      } @empty { <p>No updates yet.</p> }
+    } @else {
+      <label class="filter"><input type="checkbox" [(ngModel)]="reportedOnly" [disabled]="busy || dirty"> Reported posts only</label>
+      @for (post of posts; track post.id) {
+        <article>
+          <div class="line">
+            <strong>{{ post.author }} · {{ post.kind === 'official' ? 'Official reply' : post.kind }}</strong>
+            @if (post.hidden) { <span class="flag">Hidden</span> }
+            @else if (post.reported) { <span class="flag">Reported</span> }
+          </div>
+          @if (context(post)) { <span class="hint">{{ context(post) }}</span> }
+          <p class="copy">{{ post.body }}</p>
+          @if (review && review.action !== 'publish' && review.postId === post.id) {
+            <div class="review">
+              @if (review.action === 'reply') {
+                <strong>Official reply · {{ projectName }}</strong>
+                <p class="copy">{{ review.body }}</p>
+              } @else {
+                <p>{{ review.action === 'hide' ? 'Hide this post from public discussion?' : 'Return this post to public discussion?' }}</p>
+              }
+              <div class="actions">
+                <button type="button" class="primary" [disabled]="busy" (click)="confirm()">
+                  {{ review.action === 'reply' ? 'Publish official reply' : review.action === 'hide' ? 'Confirm hide' : 'Confirm restore' }}
+                </button>
+                <button type="button" [disabled]="busy" (click)="review = null">{{ review.action === 'reply' ? 'Keep editing' : 'Cancel' }}</button>
+              </div>
+            </div>
+          } @else if (replyTo === post.id && !post.hidden) {
+            <label>Official reply<textarea [(ngModel)]="reply" maxlength="800" rows="3" [disabled]="busy"></textarea></label>
+            <div class="actions">
+              <button type="button" class="primary" (click)="previewPost(post,'reply')" [disabled]="busy || stale || !reply.trim()">Review reply</button>
+              <button type="button" (click)="cancel()" [disabled]="busy">Cancel</button>
+            </div>
+          } @else {
+            <div class="actions">
+              @if (!post.parentId && !post.hidden && post.kind !== 'official' && post.kind !== 'reply') {
+                <button type="button" (click)="replyTo = post.id" [disabled]="busy || stale || dirty">Reply officially</button>
+              }
+              <button type="button" (click)="previewPost(post,post.hidden ? 'restore' : 'hide')" [disabled]="busy || stale || dirty">{{ post.hidden ? 'Restore post' : 'Hide post' }}</button>
+            </div>
+          }
+        </article>
+      } @empty { <p>{{ reportedOnly ? 'No unresolved reports.' : 'No posts yet.' }}</p> }
+    }
+  }
+  }
+</section>

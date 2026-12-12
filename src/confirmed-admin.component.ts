@@ -22,6 +22,7 @@ import {GenerationAssetIntentComponent} from './app/components/admin-workspace/g
 import {CommitteeReviewLinkComponent} from './app/components/admin-workspace/committee-review-link.component';
 import {MainnetHolderDesk} from './mainnet-holder-desk.component';
 import {MainnetOpeningStatus, validateOpeningStatus} from './mainnet-holder-opening';
+import {CommunityRequest, communityFetch, DESK_COMMUNITY_ENABLED, ProjectCommunity} from './project-community.component';
 
 type Auth={wallet:string;key:string;slot:number;token:string;expires:number;remote:boolean};
 type ValuationConfig={
@@ -45,7 +46,7 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
 }
 @Component({
   selector:'solslot-confirmed-approvals', standalone:true, templateUrl:'./confirmed-admin.html',
-  imports:[DatePipe,GenerationSolsBatchesComponent,MainnetHolderDesk,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderVoteTally],
+  imports:[DatePipe,GenerationSolsBatchesComponent,MainnetHolderDesk,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderVoteTally,ProjectCommunity],
   providers:[GenerationSolsBatchesService, {provide:MAINNET_BATCH_ADMIN, useFactory: () => {
     const desk = inject(ConfirmedAdmin);
     return { generation: () => desk.config()?.generation ?? null, jwt: () => desk.batchJwt() };
@@ -72,6 +73,17 @@ export class ConfirmedAdmin {
   }
   readonly linkedPackage=new URLSearchParams(location.search).get('review');
   readonly showBatches=signal(false);
+  readonly communityEnabled=inject(DESK_COMMUNITY_ENABLED);
+  readonly showCommunity=signal(false);
+  readonly communityRequest: CommunityRequest = async (project, action, signal, media) => {
+    const session = this.selected(this.session);
+    const permitted = () => this.communityEnabled() && this.showCommunity() && !this.holderDesk() &&
+      this.seat() === session.slot + 1 && this.selected(session) === session;
+    if (!permitted()) throw 403;
+    const result = await communityFetch(project, action, signal, {Authorization: 'Bearer ' + session.token}, media);
+    if (!permitted()) throw 403;
+    return result;
+  };
   batchJwt(){return this.selected(this.session).token;}
   readonly billLabel=governedBillLabel;
   private http=inject(HttpClient);private session?:Auth;private epoch=0;
@@ -228,5 +240,5 @@ export class ConfirmedAdmin {
     this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
     await this.selectReview(saved);
   });}
-  logout(){this.clearOpening();this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
+  logout(){this.showCommunity.set(false);this.clearOpening();this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
 }
