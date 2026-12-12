@@ -2,6 +2,7 @@ import { provideHttpClient, withFetch } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { FounderDesk } from './founder-desk.component';
+import { founderDeskRoutes } from './founder-desk.routes';
 import { operationalPins } from './confirmed-admin.component';
 import { pins } from './environments/founder-build-pins';
 import { DESK_COMMUNITY_ENABLED, isValuationDesk } from './project-community.component';
@@ -12,7 +13,7 @@ if (environment.chiaNetwork === 'mainnet' && !environment.protocolWritesEnabled 
     valid(environment.founderEnrollment.ceremony)) {
   const valuation = (pins as {valuation?: {proposalId?: string; requestDigest?: string}}).valuation;
   bootstrapApplication(FounderDesk, {providers:[
-    provideRouter([]), provideHttpClient(withFetch()),
+    provideRouter(founderDeskRoutes), provideHttpClient(withFetch()),
     {provide: DESK_COMMUNITY_ENABLED, useValue: () => environment.faucetApi === '/genesis-admin/mainnet/api'
       && !!operationalPins() && isValuationDesk(location, valuation)},
   ]})
