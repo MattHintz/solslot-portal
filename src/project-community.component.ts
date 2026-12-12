@@ -41,9 +41,9 @@ export async function communityFetch(
       : !validSlug(project) || action?.action === 'savePage') throw new Error('Invalid property');
   if (media !== undefined && (!project || action || !/^[0-9a-f]{64}$/.test(media))) throw new Error('Invalid image');
   const path = media ? 'media/' + project + '/' + media + '.webp' : project ?? 'projects';
-  const response = await fetch('/desk-community/' + path, {
+  const response = await fetch('/genesis-admin/mainnet/desk-community/' + path, {
     method: action ? 'POST' : 'GET', signal, mode: 'same-origin', redirect: 'error',
-    referrerPolicy: 'no-referrer', cache: 'no-store', credentials: 'omit',
+    referrerPolicy: 'no-referrer', cache: 'no-store', credentials: 'same-origin',
     headers: {Accept: media ? 'image/webp' : 'application/json', ...headers, ...(action ? {'Content-Type': 'application/json'} : {})},
     body: action ? JSON.stringify(action) : undefined,
   });

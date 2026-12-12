@@ -209,8 +209,8 @@ describe('Operator access to community records', () => {
     const fetcher = spyOn(window, 'fetch').and.callFake(async () => new Response('{}'));
     c.showCommunity.set(true);
     await c.communityRequest(null, null, signal);
-    expect(fetcher).toHaveBeenCalledWith('/desk-community/projects', jasmine.objectContaining({
-      method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error', mode: 'same-origin',
+    expect(fetcher).toHaveBeenCalledWith('/genesis-admin/mainnet/desk-community/projects', jasmine.objectContaining({
+      method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', mode: 'same-origin',
       headers: jasmine.objectContaining({Authorization: 'Bearer local-test-only'}),
     }));
     await expectAsync(communityFetch('../two', null, signal, {})).toBeRejected();
@@ -349,8 +349,8 @@ describe('Property creation in Desk', () => {
     const call = spyOn(window, 'fetch').and.callFake(async () => new Response('{}'));
     const action: SavePage = {action: 'savePage', slug: 'birch-place', revision: null, publish: false, profile};
     await communityFetch(null, action, signal, {});
-    expect(call).toHaveBeenCalledWith('/desk-community/projects', jasmine.objectContaining({
-      method: 'POST', body: JSON.stringify(action), mode: 'same-origin', redirect: 'error',
+    expect(call).toHaveBeenCalledWith('/genesis-admin/mainnet/desk-community/projects', jasmine.objectContaining({
+      method: 'POST', body: JSON.stringify(action), mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
     }));
     await expectAsync(communityFetch('birch-place', action, signal, {})).toBeRejected();
     await expectAsync(communityFetch('birch-place', null, signal, {}, '../other')).toBeRejected();
@@ -358,6 +358,7 @@ describe('Property creation in Desk', () => {
     call.and.callFake(async () => new Response(new Blob(['image'], {type: 'image/webp'})));
     const blob = await communityFetch('birch-place', null, signal, {}, id);
     expect(blob instanceof Blob).toBeTrue();
-    expect(call.calls.mostRecent().args[0]).toBe('/desk-community/media/birch-place/' + id + '.webp');
+    expect(call).toHaveBeenCalledWith('/genesis-admin/mainnet/desk-community/media/birch-place/' + id + '.webp',
+      jasmine.objectContaining({method: 'GET', mode: 'same-origin', credentials: 'same-origin', redirect: 'error'}));
   });
 });
