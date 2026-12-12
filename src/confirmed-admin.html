@@ -1,10 +1,17 @@
-<section aria-labelledby="confirmed-action"><span class="eyebrow">Chia mainnet · After genesis</span><h1 id="confirmed-action">{{holderDesk()?'Sunnymeade holder committee':'Administrator approvals'}}</h1>
+<section aria-labelledby="confirmed-action">
+@if (!propertiesDesk()) {<span class="eyebrow">Chia mainnet · After genesis</span>}
+<h1 id="confirmed-action">{{holderDesk()?'Sunnymeade holder committee':propertiesDesk()?'Properties':'Administrator approvals'}}</h1>
 @if(holderDesk()){<p>Sign in with the enrolled wallet that controls your Mainnet SGT custody vault.</p>}
+@else if(propertiesDesk()){
+  @if(seat()===null){<p>Sign in with your administrator wallet to edit listings, post updates and create properties.</p>}
+}
 @else{<p>Review saved proposals and sign with the wallet enrolled for your seat.</p>}
-@if(!config()){<p role="status">Approvals open after genesis confirms on Chia. No signature is needed yet.</p>}
+@if(!config() && propertiesDesk()){<p role="status">Property management is unavailable.</p>}
+@else if(!config()){<p role="status">Approvals open after genesis confirms on Chia. No signature is needed yet.</p>}
 @else if(seat()===null){
-  @if(valuation && linkedPackage && !holderDesk()){<p>Sign in with your enrolled administrator wallet to return to this Sunnymeade review.</p>}
-  <p>Signing in costs zero and approves no proposal. Sage supports signing the Chia identity transaction. Chia Blockchain can be used for founder enrollment and receiving-vault confirmation.</p>
+  @if(!propertiesDesk() && valuation && linkedPackage && !holderDesk()){<p>Sign in with your enrolled administrator wallet to return to this Sunnymeade review.</p>}
+  @if(propertiesDesk()){<p>Signing in is free and only verifies your identity.</p>}
+  @else{<p>Signing in costs zero and approves no proposal. Sage supports signing the Chia identity transaction. Chia Blockchain can be used for founder enrollment and receiving-vault confirmation.</p>}
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
   <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
   @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
@@ -14,16 +21,11 @@
     @if(holderScope();as scope){
       <solslot-mainnet-holder-desk [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
     }@else{<p>Open the holder link from the saved Sunnymeade publication to review the exact proposal.</p>}
+  } @else if(propertiesDesk()){
+    <div class="wallet-actions"><span>Administrator {{seat()}}</span><button type="button" (click)="logout()">Sign out</button></div>
+    @if(communityEnabled()){<solslot-project-community [request]="communityRequest"/>}
   } @else{
   <p>Signed in as administrator {{seat()}}.</p>
-  @if (communityEnabled()) {
-    <button type="button" [attr.aria-expanded]="showCommunity()" (click)="showCommunity.set(!showCommunity())">
-      {{ showCommunity() ? 'Close updates & discussion' : 'Updates & discussion' }}
-    </button>
-    @if (showCommunity()) {
-      <solslot-project-community [request]="communityRequest" />
-    }
-  }
   @if(!valuation){
     <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
     @if(showBatches()){<solslot-generation-sols-batches /> }
@@ -97,6 +99,6 @@
   </section>}
   }
 }
-@if(busy()){<p role="status" aria-live="polite">Checking your mainnet review…</p>}
-@if(error()){<p role="alert">{{error()}}</p>}@if(notice()){<p role="status">{{notice()}}</p>}
+@if(busy()){<p role="status" aria-live="polite">{{propertiesDesk() ? 'Checking your sign-in…' : 'Checking your mainnet review…'}}</p>}
+@if(error()){<p role="alert">{{error()}}</p>}@if(!propertiesDesk() && notice()){<p role="status">{{notice()}}</p>}
 </section>

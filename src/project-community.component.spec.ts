@@ -8,7 +8,7 @@ import {PageProfile, PropertyEditor, SavePage} from './property-editor.component
 import {TestBed} from '@angular/core/testing';
 import {EvmWalletService} from './app/services/evm-wallet.service';
 import {ConfirmedAdmin} from './confirmed-admin.component';
-import {CommunityRequest, communityFetch, DESK_COMMUNITY_ENABLED, isValuationDesk, ProjectCommunity} from './project-community.component';
+import {CommunityRequest, communityFetch, DESK_COMMUNITY_ENABLED, isPropertyDesk, ProjectCommunity} from './project-community.component';
 
 describe('Property updates and discussion', () => {
   const projects = [{id: 'one', name: 'First'}, {id: 'two', name: 'Second'}];
@@ -29,6 +29,47 @@ describe('Property updates and discussion', () => {
     fixture.detectChanges();
     return fixture;
   }
+
+  it('previews and publishes only the selected listing text with a revision', async () => {
+    const details={status:'Planning', summary:'Plan', facts:[{label:'Beds',value:'3'}], scope:[]};
+    const request=jasmine.createSpy<CommunityRequest>('request').and.callFake(async (project,action)=>
+      !project ? {projects} : {...state, revision:action ? 3 : 2,
+        details:action?.action==='editDetails' ? action.details : details});
+    const f=await open(request);
+    const c=f.componentInstance;
+    c.openEditor(true);
+    expect(c.readyToPublish).toBeFalsy();
+    c.details!.status='Framing';
+    c.details!.facts[0].value='4';
+    expect(details.facts[0].value).toBe('3');
+    c.previewDetails();
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Publish changes');
+    expect(request.calls.count()).toBe(2);
+    await c.confirm();
+    expect(request.calls.mostRecent().args.slice(0,2)).toEqual(['one', {
+      revision:2, action:'editDetails', details:{...details,status:'Framing',facts:[{label:'Beds',value:'4'}]}
+    }]);
+    expect(c.details).toBeNull();
+    expect(c.feed?.details?.status).toBe('Framing');
+    expect(c.notice).toBe('Property details published.');
+  });
+
+  it('retains local text but prevents clobbering another edit after a conflict', async () => {
+    const f=await open();
+    const c=f.componentInstance;
+    c.feed!.details={status:'A',summary:'Original',facts:[],scope:[]};
+    c.openEditor(true);
+    c.details!.status='B';
+    c.feed!.details.status='C';
+    expect(c.conflict).toBeTrue();
+    c.previewDetails();
+    expect(c.review).toBeNull();
+    expect(c.details!.status).toBe('B');
+    c.cancel();
+    c.openEditor(true);
+    expect(c.details!.status).toBe('C');
+  });
 
   it('reviews the property and new public text before one confirmed write, without an update ID', async () => {
     const request = jasmine.createSpy<CommunityRequest>('request').and.callFake(opening);
@@ -155,10 +196,10 @@ describe('Operator access to community records', () => {
     const location = TestBed.inject(Location);
     const pins = {proposalId: '0x' + 'a'.repeat(64), requestDigest: '0x' + 'b'.repeat(64)};
     const base = 'https://solslot.com/genesis-admin/mainnet/desk/sunnymeade';
-    for (const path of ['/index.html#approvals', '/index.html?review=example#approvals', '/index.html#committee']) {
+    for (const path of ['/index.html#properties', '/index.html#approvals', '/index.html?review=example#approvals', '/index.html#committee']) {
       expect(await router.navigateByUrl(path)).toBeTrue();
       expect(location.path(true)).toBe(path);
-      expect(isValuationDesk(new URL(base + location.path(true)), pins)).toBe(path.endsWith('#approvals'));
+      expect(isPropertyDesk(new URL(base + location.path(true)), pins)).toBe(path.endsWith('#properties'));
     }
   });
 
@@ -176,26 +217,46 @@ describe('Operator access to community records', () => {
     return f;
   }
 
-  it('requires both valuation commitments on the production approval view', () => {
-    const approval = {origin: 'https://solslot.com', pathname: '/genesis-admin/mainnet/desk/sunnymeade/', hash: '#approvals'};
+  it('requires both valuation commitments on the production Properties view', () => {
+    const approval = {origin: 'https://solslot.com', pathname: '/genesis-admin/mainnet/desk/sunnymeade/', hash: '#properties'};
     const pin = {proposalId: '0x' + 'a'.repeat(64), requestDigest: '0x' + 'b'.repeat(64)};
-    expect(isValuationDesk(approval, pin)).toBeTrue();
-    expect(isValuationDesk(approval)).toBeFalse();
-    expect(isValuationDesk(approval, {proposalId: pin.proposalId})).toBeFalse();
-    expect(isValuationDesk(approval, {...pin, requestDigest: '0x' + '0'.repeat(64)})).toBeFalse();
-    for (const changed of [{hash: ''}, {hash: '#committee'}, {origin: 'http://127.0.0.1'},
+    expect(isPropertyDesk(approval, pin)).toBeTrue();
+    expect(isPropertyDesk(approval)).toBeFalse();
+    expect(isPropertyDesk(approval, {proposalId: pin.proposalId})).toBeFalse();
+    expect(isPropertyDesk(approval, {...pin, requestDigest: '0x' + '0'.repeat(64)})).toBeFalse();
+    for (const changed of [{hash: '#approvals'}, {hash: ''}, {hash: '#committee'}, {origin: 'http://127.0.0.1'},
         {pathname: '/genesis-admin/mainnet/desk/'}, {pathname: '/local-desk/'}, {pathname: '/beta/1212-sunnymeade'}]) {
-      expect(isValuationDesk({...approval, ...changed}, pin)).toBeFalse();
+      expect(isPropertyDesk({...approval, ...changed}, pin)).toBeFalse();
     }
   });
 
   it('defaults off, even with a seat', async () => {
     const f = desk(false);
     const fetcher = spyOn(window, 'fetch');
-    expect(f.nativeElement.textContent).not.toContain('Updates & discussion');
-    f.componentInstance.showCommunity.set(true);
+    expect(f.nativeElement.querySelector('solslot-project-community')).toBeNull();
+    f.componentRef.setInput('propertiesDesk', true);
     await expectAsync(f.componentInstance.communityRequest(null, null, new AbortController().signal)).toBeRejected();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('opens Properties directly with the existing session and never looks up proposals', async () => {
+    const f = desk(true);
+    const c = f.componentInstance;
+    const approvals = spyOn(c, 'refresh');
+    const fetcher = spyOn(window, 'fetch').and.callFake(async () => new Response('{"projects":[]}'));
+    f.componentRef.setInput('propertiesDesk', true);
+    f.detectChanges();
+    await f.whenStable();
+    expect(f.nativeElement.querySelector('h1').textContent).toBe('Properties');
+    expect(f.nativeElement.textContent).toContain('New property');
+    expect(f.nativeElement.textContent).not.toContain('Check saved approvals');
+    expect(approvals).not.toHaveBeenCalled();
+    expect(fetcher.calls.count()).toBe(1);
+    f.componentRef.setInput('propertiesDesk', false);
+    f.detectChanges();
+    expect(c.seat()).toBe(1);
+    expect(approvals).toHaveBeenCalledTimes(1);
+    expect(f.nativeElement.querySelector('solslot-project-community')).toBeNull();
   });
 
   it('blocks holder, mismatched and expired sessions before network access', async () => {
@@ -203,11 +264,11 @@ describe('Operator access to community records', () => {
     const c = f.componentInstance;
     const fetcher = spyOn(window, 'fetch');
     const read = () => c.communityRequest(null, null, new AbortController().signal);
-    expect(f.nativeElement.textContent).toContain('Updates & discussion');
+    await expectAsync(read()).toBeRejected();
     f.componentRef.setInput('holderDesk', true);
-    c.showCommunity.set(true);
+    f.componentRef.setInput('propertiesDesk', true);
     f.detectChanges();
-    expect(f.nativeElement.textContent).not.toContain('Updates & discussion');
+    expect(f.nativeElement.querySelector('solslot-project-community')).toBeNull();
     await expectAsync(read()).toBeRejected();
     f.componentRef.setInput('holderDesk', false);
     c.seat.set(2);
@@ -224,7 +285,7 @@ describe('Operator access to community records', () => {
     const c = f.componentInstance;
     const signal = new AbortController().signal;
     const fetcher = spyOn(window, 'fetch').and.callFake(async () => new Response('{}'));
-    c.showCommunity.set(true);
+    f.componentRef.setInput('propertiesDesk', true);
     await c.communityRequest(null, null, signal);
     expect(fetcher).toHaveBeenCalledWith('/genesis-admin/mainnet/desk-community/projects', jasmine.objectContaining({
       method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error', mode: 'same-origin',
@@ -235,7 +296,7 @@ describe('Operator access to community records', () => {
     const pending = c.communityRequest('one', null, signal);
     c.logout();
     await expectAsync(pending).toBeRejected();
-    expect(c.showCommunity()).toBeFalse();
+    expect(c.seat()).toBeNull();
   });
 });
 

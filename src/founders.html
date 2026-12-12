@@ -1,4 +1,14 @@
-<header class="desk-nav"><strong>Sols Lot</strong><nav aria-label="Administrator sections"><a href="#" [attr.aria-current]="!isOperational()?'page':null">Founder enrollment</a><a href="#approvals" [attr.aria-current]="isOperational() && !holderDesk()?'page':null">Administrator approvals</a>@if(hasHolderLink){<a href="#committee" [attr.aria-current]="holderDesk()?'page':null">Holder committee</a>}</nav></header>
+<header class="desk-nav">
+  <strong>Sols Lot</strong>
+  <nav aria-label="Administrator sections">
+    <a [href]="currentPath + '#'" [attr.aria-current]="!isOperational()?'page':null">Founder enrollment</a>
+    @if (hasProperties) {
+      <a [href]="currentPath + '#properties'" [attr.aria-current]="propertiesDesk()?'page':null">Properties</a>
+    }
+    <a [href]="currentPath + '#approvals'" [attr.aria-current]="isOperational() && !holderDesk() && !propertiesDesk()?'page':null">Administrator approvals</a>
+    @if(hasHolderLink){<a [href]="currentPath + '#committee'" [attr.aria-current]="holderDesk()?'page':null">Holder committee</a>}
+  </nav>
+</header>
 <main class="launch-shell"><section class="access-panel">
 @if(native.stage()) {<p role="status" aria-live="polite">{{native.stage()}}</p>}
 @if(native.pairing();as link) {<section class="pair-box" aria-label="Pair your Chia wallet">
@@ -17,7 +27,7 @@
   <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
 
 @if(holderDesk()){<solslot-confirmed-approvals [holderDesk]="true"/>}
-@else if(isOperational()){<solslot-confirmed-approvals/>}
+@else if(isOperational()){<solslot-confirmed-approvals [propertiesDesk]="propertiesDesk()"/>}
 @else if(recoveryMode() === 'verify' || (recoveryMode() === 'setup' && workspace()?.session?.wallet)) {
   @defer {
     <solslot-founder-recovery

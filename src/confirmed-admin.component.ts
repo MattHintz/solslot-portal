@@ -74,10 +74,15 @@ export class ConfirmedAdmin {
   readonly linkedPackage=new URLSearchParams(location.search).get('review');
   readonly showBatches=signal(false);
   readonly communityEnabled=inject(DESK_COMMUNITY_ENABLED);
-  readonly showCommunity=signal(false);
+  readonly propertiesDesk = input(false);
+  ngOnChanges() {
+    this.error.set('');
+    this.notice.set('');
+    if (this.seat() && !this.holderDesk() && !this.propertiesDesk()) void this.refresh();
+  }
   readonly communityRequest: CommunityRequest = async (project, action, signal, media) => {
     const session = this.selected(this.session);
-    const permitted = () => this.communityEnabled() && this.showCommunity() && !this.holderDesk() &&
+    const permitted = () => this.communityEnabled() && this.propertiesDesk() && !this.holderDesk() &&
       this.seat() === session.slot + 1 && this.selected(session) === session;
     if (!permitted()) throw 403;
     const result = await communityFetch(project, action, signal, {Authorization: 'Bearer ' + session.token}, media);
@@ -102,7 +107,7 @@ export class ConfirmedAdmin {
     this.busy.set(true);this.error.set('');this.notice.set('');
     try{await f();}catch(e:any){if(ticket===this.epoch){
       if(e?.status===401 || (this.session && this.session.expires<=now()))this.logout();
-      this.error.set(e?.status===401?'Your session expired. Sign in to check your saved approvals.': e?.status===503?
+      this.error.set(this.propertiesDesk() ? 'Could not sign in to Properties. Try again with your enrolled administrator wallet.' : e?.status===401?'Your session expired. Sign in to check your saved approvals.': e?.status===503?
       'Confirmed mainnet records are unavailable. No approval was recorded.':e?.status===403?'This wallet is not assigned to the review.':
       e instanceof Error && !('status' in e)?e.message:'The desk could not confirm the result. Check saved approvals before trying again.');}}
     finally{this.busy.set(false);}
@@ -128,7 +133,7 @@ export class ConfirmedAdmin {
     const a=await this.request('POST','/admin/auth/login',{owner:wallet,auth_type,nonce:c.nonce,signature});
     check(epoch===this.epoch&&a.owner===wallet && a.authority_slot===slot && a.compressed_pubkey===p!.daily[slot] && typeof a.jwt==='string' && a.jwt.length>0 &&
       Number.isSafeInteger(a.expires_at)&&a.expires_at>now()&&a.expires_at<=now()+43200);
-    this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at,remote};this.seat.set(slot+1);if(!this.holderDesk())await this.refreshRows(this.session);
+    this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at,remote};this.seat.set(slot+1);if(!this.holderDesk() && !this.propertiesDesk())await this.refreshRows(this.session);
   });}
   private async refreshRows(s:Auth){
     this.selected(s);
@@ -240,5 +245,5 @@ export class ConfirmedAdmin {
     this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
     await this.selectReview(saved);
   });}
-  logout(){this.showCommunity.set(false);this.clearOpening();this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
+  logout(){this.clearOpening();this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
 }
