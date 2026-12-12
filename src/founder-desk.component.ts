@@ -1,5 +1,6 @@
 import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { DESK_COMMUNITY_ENABLED } from './project-community.component';
 import { ConfirmedAdmin } from './confirmed-admin.component';
 import { FormsModule } from '@angular/forms';
 import { GenesisComponent } from './app/pages/admin/genesis/genesis.component';
@@ -19,7 +20,12 @@ import { FounderRecovery } from './founder-recovery.component';
 export class FounderDesk extends GenesisComponent {
   readonly hasHolderLink=!!(pins as {valuation?:unknown}).valuation && mainnetDigest(new URLSearchParams(location.search).get('review'));
   readonly holderDesk=signal(location.hash==='#committee');
-  readonly isOperational=signal(this.holderDesk() || location.hash==='#approvals');
+  private readonly canManage = inject(DESK_COMMUNITY_ENABLED);
+  readonly hasProperties = this.canManage(true);
+  readonly propertiesDesk = signal(this.canManage());
+  // A relative fragment resolves against <base>, which can reload index.html and lose the session.
+  readonly currentPath = location.pathname + location.search;
+  readonly isOperational=signal(this.propertiesDesk() || this.holderDesk() || location.hash==='#approvals');
   readonly recoveryMode = signal<'setup' | 'verify' | null>(null);
   private founderInitialized=false;
   override async ngOnInit(){if(!this.isOperational()&&!this.founderInitialized){this.founderInitialized=true;await super.ngOnInit();}}
@@ -49,7 +55,8 @@ export class FounderDesk extends GenesisComponent {
       this.remote.reset();
       this.recoveryMode.set(null);
       this.holderDesk.set(window.location.hash === '#committee');
-      this.isOperational.set(this.holderDesk() || window.location.hash === '#approvals');
+      this.propertiesDesk.set(this.canManage());
+      this.isOperational.set(this.propertiesDesk() || this.holderDesk() || window.location.hash === '#approvals');
       if (!this.isOperational()) void this.ngOnInit();
     };
     window.addEventListener('hashchange',route);inject(DestroyRef).onDestroy(()=>window.removeEventListener('hashchange',route));

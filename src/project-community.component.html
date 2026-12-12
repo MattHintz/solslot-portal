@@ -1,10 +1,10 @@
 <section aria-labelledby="community-title" [attr.aria-busy]="busy">
   <header class="line">
-    <h2 id="community-title">Updates &amp; discussion</h2>
+    <h2 id="community-title">{{ editor ? (editor.revision === null ? 'New property' : 'Edit property') : projectName || 'Your properties' }}</h2>
     @if (!editor) {
       <div class="actions">
         <button type="button" (click)="load()" [disabled]="busy || !!review">Refresh</button>
-        <button type="button" class="primary" (click)="openEditor(false)" [disabled]="busy || stale || dirty">New property</button>
+        @if (!details) {<button type="button" class="primary" (click)="openEditor(false)" [disabled]="busy || stale || dirty">New property</button>}
       </div>
     }
   </header>
@@ -18,13 +18,61 @@
         @for (p of projects; track p.id) { <option [value]="p.id">{{ p.name }}</option> }
       </select>
     </label>
-  } @else if (projectName) { <p class="property">{{ projectName }}</p> }
+  }
   @if (error) { <p role="alert">{{ error }}</p> }
   <div role="status">{{ busy ? 'Checking the project record…' : notice }}</div>
   @if (feed; as data) {
+    @if (details; as draft) {
+      @if (conflict) {
+        <p role="alert">Someone changed this listing. Copy the edits you want to keep, then cancel and reopen the latest version.</p>
+      }
+      @if (review?.action === 'editDetails') {
+        <section class="review" aria-label="Public changes">
+          <h3>{{ draft.status }}</h3>
+          <p class="copy">{{ draft.summary }}</p>
+          @for (fact of draft.facts; track fact.label) {
+            <p>{{ fact.label }} · {{ fact.value }}</p>
+          }
+          @for (part of draft.scope; track part.title) {
+            <strong>{{ part.title }}</strong><p class="copy">{{ part.detail }}</p>
+          }
+          <div class="actions">
+            <button type="button" class="primary" (click)="confirm()" [disabled]="busy">Publish changes</button>
+            <button type="button" (click)="review = null" [disabled]="busy">Keep editing</button>
+          </div>
+        </section>
+      } @else {
+        <fieldset [disabled]="busy">
+          <legend>Edit property</legend>
+          <p class="hint">These details appear on the public page. The address and deal terms stay fixed.</p>
+          <label>Project status<input maxlength="80" [(ngModel)]="draft.status" required></label>
+          <label>Overview<textarea rows="4" maxlength="1200" [(ngModel)]="draft.summary" required></textarea></label>
+          <div class="pair">
+            @for (fact of draft.facts; track fact.label) {
+              <label>{{ fact.label }}<input maxlength="140" [(ngModel)]="fact.value" required></label>
+            }
+          </div>
+          @if (draft.scope.length) {
+            <details><summary>Renovation details</summary>
+              @for (part of draft.scope; track part.title) {
+                <label>{{ part.title }}<textarea rows="3" maxlength="600" [(ngModel)]="part.detail" required></textarea></label>
+              }
+            </details>
+          }
+          <div class="actions">
+            <button type="button" class="primary" (click)="previewDetails()" [disabled]="stale || !readyToPublish">Preview changes</button>
+            <button type="button" (click)="cancel()">Cancel</button>
+          </div>
+        </fieldset>
+      }
+    } @else {
     <div class="line">
       @if (data.page; as page) {
         <strong>{{ page.published ? page.draft ? 'Published · Draft changes' : 'Published' : 'Draft · Private' }}</strong>
+      } @else if (data.details) {
+        <span class="published">{{ data.details.status }}</span>
+      }
+      @if (data.page || data.details) {
         <button type="button" (click)="openEditor(true)" [disabled]="busy || dirty || stale">Edit property</button>
       }
       @if (publicUrl) { <a [href]="publicUrl" target="_blank" rel="noopener noreferrer">Open property ↗</a> }
@@ -91,7 +139,7 @@
           </div>
           @if (context(post)) { <span class="hint">{{ context(post) }}</span> }
           <p class="copy">{{ post.body }}</p>
-          @if (review && review.action !== 'publish' && review.postId === post.id) {
+          @if (review && review.action !== 'publish' && review.action !== 'editDetails' && review.postId === post.id) {
             <div class="review">
               @if (review.action === 'reply') {
                 <strong>Official reply · {{ projectName }}</strong>
@@ -122,6 +170,7 @@
           }
         </article>
       } @empty { <p>{{ reportedOnly ? 'No unresolved reports.' : 'No posts yet.' }}</p> }
+    }
     }
   }
   }

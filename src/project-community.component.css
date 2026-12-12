@@ -5,10 +5,14 @@ section{padding-block:1.3rem}
 h2,h3,h4,p{margin:0 0 .65rem;line-height:1.45}
 .line h2{margin:0;font-size:1.4rem}
 h3{margin-top:1.4rem}
-.property{font-size:1.125rem;color:#c2d4c9}
+header{margin-bottom:1rem}
+.published{display:inline-flex;align-items:center;gap:.5rem;color:#b1ebbe}
+.published::before{content:"";width:.5rem;height:.5rem;border-radius:50%;background:currentColor}
+details{border-top:1px solid #395948;margin-bottom:1rem}
+summary{padding-block:.8rem;cursor:pointer;font-weight:600}
 nav{padding-block:1rem;border-top:1px solid #395948;margin-top:1rem}
 button,input,textarea,select{font:inherit;min-height:44px;padding:.55rem .75rem;border-radius:.5rem;color:inherit;border:1px solid #617e6e}
-input,textarea,select{background:#091d16;display:block;width:100%;max-width:100%;min-width:0}
+input,textarea,select{box-sizing:border-box;background:#091d16;display:block;width:100%;max-width:100%;min-width:0}
 textarea{resize:vertical}
 button{background:#163d2e;font-weight:600;cursor:pointer}
 button:hover:not(:disabled){border-color:#bfe4c7}

@@ -3,17 +3,17 @@ import {PageDraft, PageProfile, PropertyEditor, SavePage, validSlug} from './pro
 import {FormsModule} from '@angular/forms';
 
 // Opt in only in a reviewed build with the separately authenticated same-origin service.
-export const DESK_COMMUNITY_ENABLED = new InjectionToken<() => boolean>('Desk community', {
+export const DESK_COMMUNITY_ENABLED = new InjectionToken<(navigationOnly?: boolean) => boolean>('Desk community', {
   providedIn: 'root', factory: () => () => false,
 });
 
 // Re-evaluate the current hash on every access. The holder and founder views share this application.
-export function isValuationDesk(location: Pick<Location, 'origin' | 'pathname' | 'hash'>,
+export function isPropertyDesk(location: Pick<Location, 'origin' | 'pathname' | 'hash'>,
                                 valuation?: {proposalId?: string; requestDigest?: string}) {
   const validDigest = (s?: string) => !!s && /^0x[0-9a-f]{64}$/.test(s) && !/^0x0+$/.test(s);
   return location.origin === 'https://solslot.com'
     && /^\/genesis-admin\/mainnet\/desk\/sunnymeade\/(?:index\.html)?$/.test(location.pathname)
-    && location.hash === '#approvals' && validDigest(valuation?.proposalId) && validDigest(valuation?.requestDigest);
+    && location.hash === '#properties' && validDigest(valuation?.proposalId) && validDigest(valuation?.requestDigest);
 }
 
 type Project = {id: string; name: string; publicUrl?: string};
@@ -22,12 +22,18 @@ type Post = {
   id: string; author: string; body: string; kind: 'question'|'feedback'|'reply'|'official';
   parentId: string|null; updateId: string|null; reported: boolean; hidden: boolean;
 };
+type ListingDetails = {
+  status: string; summary: string;
+  facts: {label: string; value: string}[];
+  scope: {title: string; detail: string}[];
+};
 export type Feed = {
+  details?: ListingDetails;
   project?: string; revision: number; entries: Entry[]; posts: Post[];
   page?: {published: boolean; draft: boolean; profile: PageProfile};
 };
 type Action = {revision: number} & (
-  {action: 'publish'; entry: Entry} | {action: 'reply'; postId: string; body: string} |
+  {action: 'editDetails'; details: ListingDetails} | {action: 'publish'; entry: Entry} | {action: 'reply'; postId: string; body: string} |
   {action: 'hide'|'restore'; postId: string}
 );
 export type CommunityRequest = (
@@ -74,7 +80,28 @@ export class ProjectCommunity implements OnInit, OnDestroy {
     return url === '/beta/' + this.project ? url : '';
   }
 
+  details: ListingDetails|null = null;
+  private original = '';
+  get conflict() {
+    return !!this.details && this.original !== JSON.stringify(this.feed?.details);
+  }
+  get readyToPublish() {
+    const d = this.details;
+    return d && !this.conflict && JSON.stringify(d) !== this.original && d.status.trim() && d.summary.trim()
+      && d.facts.every(f => f.value.trim()) && d.scope.every(s => s.detail.trim());
+  }
+  previewDetails() {
+    if (!this.feed || !this.details || !this.readyToPublish || this.stale || this.busy) return;
+    this.review = {action: 'editDetails', revision: this.feed.revision, details: structuredClone(this.details)};
+  }
+
   openEditor(edit: boolean) {
+    if (edit && !this.busy && !this.stale && !this.dirty && this.feed?.details) {
+      this.error = this.notice = '';
+      this.details = structuredClone(this.feed.details);
+      this.original = JSON.stringify(this.details);
+      return;
+    }
     if (this.busy || this.stale || this.dirty || (edit && !this.feed?.page)) return;
     this.error = this.notice = '';
     this.editor = edit && this.feed?.page
@@ -117,7 +144,7 @@ export class ProjectCommunity implements OnInit, OnDestroy {
   get projectName() { return this.projects.find(p => p.id === this.project)?.name; }
   get reported() { return this.feed?.posts.filter(p => p.reported && !p.hidden).length ?? 0; }
   get posts() { return this.feed?.posts.filter(p => !this.reportedOnly || (p.reported && !p.hidden)) ?? []; }
-  get dirty() { return !!(this.editor || this.entry.id || this.entry.title || this.entry.detail || this.replyTo || this.review); }
+  get dirty() { return !!(this.editor || this.details || this.entry.id || this.entry.title || this.entry.detail || this.replyTo || this.review); }
   get validEntry() {
     const e = this.entry;
     return /^\d{4}-\d{2}-\d{2}$/.test(e.date) && Number.isFinite(Date.parse(e.date))
@@ -134,6 +161,7 @@ export class ProjectCommunity implements OnInit, OnDestroy {
   }
 
   cancel() {
+    this.details = null;
     this.entry = blank();
     this.replyTo = this.reply = this.notice = '';
     this.review = null;
@@ -213,14 +241,15 @@ export class ProjectCommunity implements OnInit, OnDestroy {
       }
       if (command) {
         this.cancel();
-        this.notice = {publish: feed.page && !feed.page.published ? 'Update saved to draft.' : 'Update published.', reply: 'Official reply published.', hide: 'Post hidden.', restore: 'Post restored.'}[command.action];
+        this.notice = {editDetails: 'Property details published.', publish: feed.page && !feed.page.published ? 'Update saved to draft.' : 'Update published.', reply: 'Official reply published.', hide: 'Post hidden.', restore: 'Post restored.'}[command.action];
       } else if (this.dirty) {
         this.notice = 'Latest version loaded. Compare your draft with the current record before publishing.';
       }
     } catch (e) {
       if (this.running !== controller) return;
       this.stale = true;
-      this.error = e === 409 ? 'Another administrator changed this property. Refresh, then review your draft again.'
+      this.error = e === 422 || e === 413 ? 'Check the length and content of your changes. Refresh before trying again.'
+        : e === 409 ? 'Another administrator changed this property. Refresh, then review your draft again.'
         : e === 401 || e === 403 ? 'Access has expired or is unavailable for this seat. Sign in again.'
         : command ? 'The result could not be confirmed. Refresh to check the record before retrying.'
         : 'Could not load the property record. Refresh to try again.';
