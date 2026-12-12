@@ -1,0 +1,112 @@
+<header class="line">
+  <h3 tabindex="-1" #heading>{{ reviewing ? 'Publication preview' : draft.revision === null ? 'New property' : 'Edit property' }}</h3>
+  <button type="button" [disabled]="busy" (click)="closeEditor.emit()">Close editor</button>
+</header>
+@if (reviewing) {
+  <p class="hint">/properties/{{ draft.slug }}</p>
+  <div class="review">
+    @if (profile.gallery[0]; as cover) {
+      <img class="cover" [src]="image(cover)" [alt]="cover.alt">
+      <p class="hint">{{ cover.kind }} · {{ cover.title }}</p>
+    }
+    <h3>{{ profile.name }}</h3>
+    <p>{{ profile.location }} · {{ profile.type }} · {{ profile.status }}</p>
+    <p class="copy">{{ profile.summary }}</p>
+    @if (profile.gallery.length > 1) {
+      <div class="thumbs">
+        @for (item of profile.gallery.slice(1); track item) {
+          <figure><img [src]="image(item)" [alt]="item.alt"><figcaption>{{ item.kind }} · {{ item.title }}</figcaption></figure>
+        }
+      </div>
+    }
+    @if (profile.facts.length) {
+      <h3>Property facts</h3>
+      @for (fact of profile.facts; track fact) { <p><strong>{{ fact.label }}</strong> · {{ fact.value }}</p> }
+    }
+    @if (profile.risks.length) {
+      <h3>Risks</h3>
+      @for (risk of profile.risks; track risk) { <h4>{{ risk.title }}</h4><p class="copy">{{ risk.detail }}</p> }
+    }
+  </div>
+  <p>{{ draft.published ? 'Publishing replaces the current public page.' : 'Publishing makes this page and its saved updates public.' }}</p>
+} @else {
+  <p class="hint">Use confirmed public information only. This page cannot accept orders.</p>
+  <fieldset [disabled]="busy">
+    <legend>Property details</legend>
+    <label>Property name<input [ngModel]="profile.name" (ngModelChange)="rename($event)" maxlength="100" required></label>
+    <label>Property URL ending<input [ngModel]="draft.slug" (ngModelChange)="setSlug($event)" maxlength="64"
+      [readOnly]="draft.revision !== null" required spellcheck="false" autocapitalize="off"></label>
+    <p class="hint">{{ slugOk ? '/properties/' + draft.slug : 'Use lowercase letters, numbers and single dashes.' }}</p>
+    <label>Location<input [(ngModel)]="profile.location" maxlength="140" required placeholder="City, state"></label>
+    <div class="pair">
+      <label>Property type<input [(ngModel)]="profile.type" maxlength="80" required></label>
+      <label>Project status<input [(ngModel)]="profile.status" maxlength="80" required></label>
+    </div>
+    <label>Summary<textarea [(ngModel)]="profile.summary" rows="4" maxlength="1600" required></textarea></label>
+  </fieldset>
+  <fieldset [disabled]="busy || loading">
+    <legend>Photos &amp; renderings</legend>
+    <p class="hint">Optional · Up to 12 images. Label each design rendering before publishing.</p>
+    @for (item of profile.gallery; track item; let i = $index) {
+      <article>
+        <div class="photo">
+          @if (image(item); as source) { <img [src]="source" [alt]="item.alt"> }
+          <div>
+            <strong>{{ i === 0 ? 'Cover image' : 'Image ' + (i + 1) }}</strong>
+            <label>Image type<select [(ngModel)]="item.kind">
+              <option>Site photo</option><option>Design rendering</option>
+            </select></label>
+          </div>
+        </div>
+        <label>Image title<input [(ngModel)]="item.title" maxlength="100" required></label>
+        <label>Alt text<input [(ngModel)]="item.alt" maxlength="240" required></label>
+        <div class="actions">
+          @if (i) { <button type="button" (click)="cover(item)">Make cover</button> }
+          <button type="button" (click)="remove(item)">Remove image</button>
+        </div>
+      </article>
+    }
+    @if (profile.gallery.length < 12) {
+      <label>Add images<input type="file" #files multiple accept="image/jpeg,image/png,image/webp" (change)="add(files)"></label>
+      <p class="hint">JPEG, PNG or WebP · 10 MiB per save, including encoded images and text.</p>
+    }
+  </fieldset>
+  <fieldset [disabled]="busy">
+    <legend>Property facts &amp; risks</legend>
+    @for (fact of profile.facts; track fact) {
+      <article>
+        <div class="pair">
+          <label>Fact label<input [(ngModel)]="fact.label" maxlength="60" required></label>
+          <label>Value<input [(ngModel)]="fact.value" maxlength="140" required></label>
+        </div>
+        <button type="button" (click)="profile.facts.splice($index, 1)">Remove fact</button>
+      </article>
+    }
+    @for (risk of profile.risks; track risk) {
+      <article>
+        <label>Risk title<input [(ngModel)]="risk.title" maxlength="100" required></label>
+        <label>Details<textarea rows="3" [(ngModel)]="risk.detail" maxlength="600" required></textarea></label>
+        <button type="button" (click)="profile.risks.splice($index, 1)">Remove risk</button>
+      </article>
+    }
+    <div class="actions">
+      @if (profile.facts.length < 12) { <button type="button" (click)="profile.facts.push({label:'',value:''})">Add fact</button> }
+      @if (profile.risks.length < 8) { <button type="button" (click)="profile.risks.push({title:'',detail:''})">Add risk</button> }
+    </div>
+  </fieldset>
+}
+@if (error) { <p role="alert">{{ error }}</p> }
+<div role="status">{{ busy ? 'Saving property…' : loading ? 'Loading images…' : '' }}</div>
+<div class="actions">
+  @if (reviewing) {
+    <button type="button" class="primary" (click)="save(true)" [disabled]="busy">Publish property</button>
+    <button type="button" (click)="reviewing = false; heading.focus()" [disabled]="busy">Keep editing</button>
+  } @else {
+    <button type="button" class="primary" (click)="preview(); heading.focus()" [disabled]="busy || loading || conflict || !ready">Preview</button>
+    <button type="button" (click)="save(false)" [disabled]="busy || loading || conflict || !ready">Save draft</button>
+    <button type="button" [disabled]="busy" (click)="closeEditor.emit()">Cancel</button>
+  }
+</div>
+@if (!reviewing) {
+  <p class="hint">{{ ready ? 'Saving a draft keeps these changes private.' : 'Complete each field you added or remove unused items.' }}</p>
+}

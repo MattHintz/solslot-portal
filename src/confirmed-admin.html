@@ -16,6 +16,14 @@
     }@else{<p>Open the holder link from the saved Sunnymeade publication to review the exact proposal.</p>}
   } @else{
   <p>Signed in as administrator {{seat()}}.</p>
+  @if (communityEnabled()) {
+    <button type="button" [attr.aria-expanded]="showCommunity()" (click)="showCommunity.set(!showCommunity())">
+      {{ showCommunity() ? 'Close updates & discussion' : 'Updates & discussion' }}
+    </button>
+    @if (showCommunity()) {
+      <solslot-project-community [request]="communityRequest" />
+    }
+  }
   @if(!valuation){
     <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
     @if(showBatches()){<solslot-generation-sols-batches /> }
