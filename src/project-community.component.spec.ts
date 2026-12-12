@@ -1,4 +1,8 @@
 import {provideHttpClient} from '@angular/common/http';
+import {Location} from '@angular/common';
+import {provideLocationMocks} from '@angular/common/testing';
+import {provideRouter, Router} from '@angular/router';
+import {founderDeskRoutes} from './founder-desk.routes';
 import {By} from '@angular/platform-browser';
 import {PageProfile, PropertyEditor, SavePage} from './property-editor.component';
 import {TestBed} from '@angular/core/testing';
@@ -145,6 +149,19 @@ describe('Property updates and discussion', () => {
 });
 
 describe('Operator access to community records', () => {
+  it('preserves the property editor gate on a direct Desk link and keeps the holder view separate', async () => {
+    TestBed.configureTestingModule({providers: [provideRouter(founderDeskRoutes), provideLocationMocks()]});
+    const router = TestBed.inject(Router);
+    const location = TestBed.inject(Location);
+    const pins = {proposalId: '0x' + 'a'.repeat(64), requestDigest: '0x' + 'b'.repeat(64)};
+    const base = 'https://solslot.com/genesis-admin/mainnet/desk/sunnymeade';
+    for (const path of ['/index.html#approvals', '/index.html?review=example#approvals', '/index.html#committee']) {
+      expect(await router.navigateByUrl(path)).toBeTrue();
+      expect(location.path(true)).toBe(path);
+      expect(isValuationDesk(new URL(base + location.path(true)), pins)).toBe(path.endsWith('#approvals'));
+    }
+  });
+
   function desk(enabled: boolean) {
     TestBed.configureTestingModule({imports: [ConfirmedAdmin], providers: [
       provideHttpClient(), {provide: EvmWalletService, useValue: {}},
