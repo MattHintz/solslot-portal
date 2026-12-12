@@ -1,4 +1,5 @@
 import {Component, DestroyRef, inject, input, OnInit, signal} from '@angular/core';
+import {centralTime,voteClock} from './mainnet-vote-clock';
 import {DatePipe,DecimalPipe} from '@angular/common';
 import {HttpClient, HttpHeaders} from '@angular/common/http';
 import {firstValueFrom, timeout} from 'rxjs';
@@ -52,6 +53,9 @@ export class MainnetHolderDesk implements OnInit {
   readonly scope=input.required<MainnetBallotScope>();
   readonly session=input.required<HolderSession>();
   readonly wallets=input.required<BrowserWallet[]>();
+  readonly clock=voteClock();
+  readonly central=centralTime;
+  readonly inline=input(false);
   readonly linkedBallot=input<string|null>(null);
   readonly catalog=signal<Catalog|null>(null);
   readonly coins=signal<string[]>([]);
@@ -61,7 +65,10 @@ export class MainnetHolderDesk implements OnInit {
   private readonly evm=inject(EvmWalletService);
   private active=true;
   constructor(){inject(DestroyRef).onDestroy(()=>{this.active=false;});}
-  ngOnInit(){if(this.linkedBallot())void this.restore(this.linkedBallot()!);}
+  ngOnInit(){
+    if(this.linkedBallot())void this.restore(this.linkedBallot()!);
+    else if(this.inline())void this.load();
+  }
   private current(s:HolderSession){
     verify(this.active && this.session()===s && s.expires>now() && mainnetDigest(this.scope().publication));
   }
@@ -85,10 +92,36 @@ export class MainnetHolderDesk implements OnInit {
   }
   async load(){await this.run(async s=>{
     this.catalog.set(null);this.coins.set([]);
-    this.catalog.set(validateSunnymeadeHoldings(await this.call<Catalog>(s,'GET','/holdings'),this.scope(),now()));
+    const fresh=validateSunnymeadeHoldings(await this.call<Catalog>(s,'GET','/holdings'),this.scope(),now());
+    this.review.set(null);this.catalog.set(fresh);
+    if(!this.inline() && new URLSearchParams(location.search).has('ballot')){
+      history.replaceState(history.state,'',location.pathname+'?review='+this.scope().publication+'#committee');
+    }
   });}
-  currentCatalog(){const c=this.catalog();return !!c && Math.abs(c.checkedAt-now())<=90 && (c.votingClosesAt===null || c.votingClosesAt>now());}
-  expired(r:GenerationBallotReview){return r.stage==='EXPIRED' || r.expiresAt<=now();}
+  currentCatalog(){
+    const c=this.catalog();this.clock();
+    return !!c && c.generationId===this.scope().generation && c.proposalId===this.scope().proposal &&
+      this.session().expires>now() && Math.abs(c.checkedAt-now())<=90 && (c.votingClosesAt===null || c.votingClosesAt>now());}
+  expired(r:GenerationBallotReview){this.clock();return r.stage==='EXPIRED' || r.expiresAt<=now();}
+  sponsored(c:Catalog){return c.kind==='OPEN_PROPOSAL' && this.scope().publicationDigest===openingSponsor.publicationDigest;}
+  groupAvailable(){
+    const c=this.catalog();
+    if(!c || c.kind!=='OPEN_PROPOSAL' || c.truncated || this.sponsored(c) || !this.currentCatalog())return false;
+    const rows=c.holdings;
+    return rows.length>1 && rows.length<=32 && new Set(rows.map(h=>h.vaultLauncherId)).size===rows.length &&
+      rows.reduce((n,h)=>n+h.amount,0)<=c.eligibleSupply;
+  }
+  selectGroup(){
+    if(this.busy() || !this.groupAvailable())return;
+    this.coins.set(this.catalog()!.holdings.map(row=>row.coinId));
+  }
+  pending(r:GenerationBallotReview){
+    return r.holders.filter(row=>row.context.owner.publicKey===this.session().key && !this.signed(r,row.request.sgtCoinId)).length;
+  }
+  next(r:GenerationBallotReview){
+    const index=r.holders.findIndex((_,i)=>this.canSign(r,i));
+    if(index>=0 && this.review()===r && !this.busy())document.getElementById('holding-'+r.packageId+'-'+index)?.focus();
+  }
   toggle(id:string,checked:boolean){
     const h=this.catalog()?.holdings.find(row=>row.coinId===id);
     if(this.busy() || !this.currentCatalog() || !h || checked && (this.coins().length>=32 || this.selected().some(row=>row.vaultLauncherId===h.vaultLauncherId)))return;
@@ -100,6 +133,8 @@ export class MainnetHolderDesk implements OnInit {
     const c=this.catalog(),rows=this.selected();
     return !!c && this.currentCatalog() &&
       rows.length>0 && rows.length<=32 && new Set(rows.map(h=>h.vaultLauncherId)).size===rows.length &&
+      this.weight()<=c.eligibleSupply &&
+      (!this.sponsored(c) || (rows.length===1 && rows[0].coinId===openingSponsor.holding && (openingSponsor.terms?.expiresAt??0)>now())) &&
       (c.kind==='CAST_VOTE' || this.weight()>=10000);
   }
   async prepare(){await this.run(async s=>{
@@ -122,8 +157,9 @@ export class MainnetHolderDesk implements OnInit {
     }
     verify(saved.stage!=='EXPIRED' && saved.expiresAt>now());
     this.review.set(saved);
-    history.replaceState(history.state,'',this.link(saved.packageId));
-    this.message.set('Your holder review was saved. Reopen this link to resume with the same wallet.');
+    this.catalog.set(null);this.coins.set([]);
+    if(!this.inline())history.replaceState(history.state,'',this.link(saved.packageId));
+    this.message.set('Holder review saved. Copy the link to resume or share it with the other selected holders.');
   });}
   link(id:string){return location.pathname+'?review='+this.scope().publication+'&ballot='+id+'#committee';}
   async restore(id:string){await this.run(async s=>{this.review.set(null);verify(mainnetDigest(id));
@@ -140,7 +176,17 @@ export class MainnetHolderDesk implements OnInit {
     const displayed=this.review();verify(displayed && this.canSign(displayed,index));
     const url='/'+displayed.packageId;
     const review=validateGenerationBallot(await this.call<GenerationBallotReview>(s,'GET',url),this.scope());
-    verify(canonicalConsent(review)===canonicalConsent(displayed) && this.canSign(review,index));
+    if(canonicalConsent(review)!==canonicalConsent(displayed)){
+      // A co-holder may have signed since this page opened. Accept only
+      // additional receipts on the exact same review. Never open a wallet here.
+      verify(review.signatures.length>displayed.signatures.length &&
+        displayed.signatures.every(old=>review.signatures.some(next=>old.coinId===next.coinId && old.signedAt===next.signedAt)) &&
+        canonicalConsent({...review,stage:displayed.stage,signatures:displayed.signatures})===canonicalConsent(displayed));
+      this.review.set(review);
+      this.message.set('New signatures were recorded. Check the updated review before continuing.');
+      return;
+    }
+    verify(this.canSign(review,index));
     const row=review.holders[index],key=row.context.owner.publicKey,coinId=row.request.sgtCoinId;
     const recheck=async()=>{
       this.current(s);verify(this.canSign(review,index));

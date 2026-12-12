@@ -1,13 +1,22 @@
 <section class="consent-desk ballot-desk" aria-labelledby="holder-title" [attr.aria-busy]="busy()">
 <header><p class="eyebrow">{{catalog()?.kind==='CAST_VOTE'?'Holder voting':catalog()?.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'SGT participation'}}</p>
   <h2 id="holder-title" tabindex="-1">{{catalog()?.kind==='CAST_VOTE'?'Vote with your SGT':catalog()?.kind==='OPEN_PROPOSAL'?'Help open this proposal':'Your SGT votes'}}</h2>
-  <p>Each selected holding counts in full. You retain ownership while it is locked to the proposal.</p></header>
-<button type="button" [disabled]="busy()" (click)="load()">Check eligible SGT</button>
+  <p>All eligible SGT holders can participate once voting opens. The opening snapshot sets voting power. Opening support can be requested as a group. During voting, this desk shows your own eligible SGT.</p></header>
+<button type="button" [disabled]="busy() || session().expires<=clock()" (click)="load()">{{review()?'Start a fresh holdings check':catalog()?'Refresh eligible SGT':'Check eligible SGT'}}</button>
+@if(session().expires<=clock()){<p role="status">This session ended. Sign in again to continue.</p>}
 @if(catalog();as c){
-  <div class="select-holdings"><solslot-holder-holdings-picker [holdings]="c.holdings" [eligibleSupply]="c.eligibleSupply" [truncated]="c.truncated"
+  <div class="select-holdings">
+  @if(!currentCatalog()){<p role="status">Refresh eligible SGT before selecting holdings.</p>}
+  @if(groupAvailable()){
+    <p>Request opening support from several holders at once. Each owner decides and signs separately.</p>
+    <button type="button" [disabled]="busy() || coins().length===c.holdings.length" (click)="selectGroup()">Select all {{c.holdings.length}} opening holdings</button>
+  }
+  @if(sponsored(c)){<p>The sponsored opening can use only the holding named in its fee agreement.</p>}
+  @if(coins().length){<button type="button" [disabled]="busy()" (click)="coins.set([])">Clear selection</button>}
+  <solslot-holder-holdings-picker [holdings]="c.holdings" [eligibleSupply]="c.eligibleSupply" [truncated]="c.truncated"
     [opening]="c.kind==='OPEN_PROPOSAL'" [coinIds]="coins()" [available]="!busy() && currentCatalog()" (changed)="toggle($event.id,$event.checked)"/>
   <p>Selected proposal · 1212 Sunnymeade valuation and reserve cap</p>
-  @if(c.votingClosesAt!==null){<p>Voting closes {{c.votingClosesAt*1000|date:'medium':'UTC'}} UTC.</p>}
+  @if(c.votingClosesAt!==null){<p>Voting closes {{central(c.votingClosesAt)}}.</p>}
   <p>Maximum transaction fee {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
   <button class="primary" type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">{{c.kind==='OPEN_PROPOSAL'?'Review sponsorship':'Review yes vote'}}</button>
   </div>
@@ -16,6 +25,20 @@
   <article class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r)">
   <p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Chia Mainnet</p>
   <h3 class="decision-title">1212 Sunnymeade valuation and reserve cap</h3>
+  <div class="your-action">
+    <div>
+      <strong>{{r.signatures.length}} of {{r.holders.length}} authorizations recorded</strong>
+      @if(expired(r)){<p>This signing window ended. Refresh eligible SGT to check the current proposal.</p>}
+      @else if(r.stage==='READY'){<p>Ready for operator review. Confirm the transaction on Chia to verify the tally.</p>}
+      @else if(pending(r)>0){
+        <p>{{pending(r)}} left for this wallet. Sign by {{central(r.expiresAt)}}.</p>
+      }@else{<p>No signature needed from this wallet. Share the review link with the remaining holders.</p>}
+      @if(r.votingClosesAt){<p>Voting closes {{central(r.votingClosesAt)}}.</p>}
+    </div>
+    @if(!expired(r) && pending(r) && session().expires>clock()){
+      <button type="button" [disabled]="busy()" (click)="next(r)">Find my next holding</button>
+    }
+  </div>
   <solslot-committee-review-link [kind]="r.kind==='OPEN_PROPOSAL'?'sponsorship':'ballot'" [packageId]="r.packageId" [publicationId]="scope().publication"/>
   <p class="decision-purpose">{{r.kind==='OPEN_PROPOSAL'?'Open the holder vote and support this proposal.':'Cast a yes vote for this proposal.'}}
     The selected holdings total {{r.selectedWeight|number}} SGT.</p>
@@ -23,9 +46,9 @@
   <p>{{r.requiredVotes|number}} required of {{r.eligibleSupply|number}} eligible SGT.
     {{r.votingClosesAt?'The original voting deadline remains fixed.':'The 72-hour voting window begins at confirmed opening.'}}</p>
   <p class="deadline">{{expired(r)?'Signing window ended':'Sign by'}} {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
-  <p>{{r.signatures.length}} of {{r.holders.length}} holder authorizations recorded. Reviewed fee ceiling {{r.feeCapMojos}} mojos.</p>
+  <p>Reviewed fee ceiling {{r.feeCapMojos}} mojos.</p>
   @for(row of r.holders;track row.request.sgtCoinId;let i=$index){
-    <solslot-holder-authorization-row [row]="row" [assigned]="row.context.owner.publicKey===session().key"
+    <solslot-holder-authorization-row tabindex="-1" [id]="'holding-'+r.packageId+'-'+i" [row]="row" [assigned]="row.context.owner.publicKey===session().key"
       [signed]="signed(r,row.request.sgtCoinId)" [expired]="expired(r)" [confirmed]="false"
       [walletLabel]="row.context.owner.authType===1?'Sage wallet':'Ethereum wallet'" ticker="XCH">
     @if(canSign(r,i)){
@@ -38,8 +61,7 @@
     }
     </solslot-holder-authorization-row>
   }
-  @if(r.stage==='READY'){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
-  @if(r.stage==='EXPIRED'){<p role="status">This holder review has expired.</p>}
+  @if(r.stage==='READY' && !expired(r)){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
   <details><summary>Review identifiers</summary><dl><dt>Publication</dt><dd><code>{{scope().publication}}</code></dd>
     <dt>Holder package</dt><dd><code>{{r.packageId}}</code></dd></dl></details>
   <button type="button" [disabled]="busy()" (click)="restore(r.packageId)">Check recorded holder authorizations</button>

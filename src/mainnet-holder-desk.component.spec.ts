@@ -148,4 +148,66 @@ describe('Sunnymeade Mainnet holder wallet review',()=>{
     for(const invalid of [{...c,feeCapMojos:-1},{...c,proposalId:scope.publication},{...c,network:'testnet11'},{...c,checkedAt:v.createdAt-200}])
       expect(()=>validateSunnymeadeHoldings(invalid as any,scope,v.createdAt)).toThrow();
   });
+  function available(){
+    const holdings=v.holders.map((row,i)=>({name:'Fixture '+i,coinId:row.request.sgtCoinId,vaultLauncherId:row.context.vault.launcherId,
+      ownerPuzzleHash:row.request.outputs[0].owner,amount:row.context.holding.current.coin.amount}));
+    return {generationId:v.generationId,network:'mainnet' as const,checkedAt:v.createdAt,kind:v.kind,
+      expectedInputs:v.request.expectedInputs,scope:'FROZEN_GENESIS_ROSTER' as const,truncated:false,proposalId:v.proposalId,
+      consentPackageId:scope.publication,snapshotRoot:v.snapshotRoot,eligibleSupply:v.eligibleSupply,votingClosesAt:null,
+      feeCapMojos:v.request.feeCapMojos,holdings};
+  }
+  it('selects all whole holdings in one action without preparing, signing or submitting',async()=>{
+    const {f,c,http,url}=start();http.expectOne(url).flush(review());await until(()=>!c.busy());
+    const reading=c.load();http.expectOne(url.slice(0,url.lastIndexOf('/'))+'/holdings').flush(available());
+    await reading;f.detectChanges();
+    expect(c.coins()).toEqual([]);
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Select all 2 opening holdings');
+    button.click();f.detectChanges();
+    expect(c.coins().length).toBe(2);expect(c.weight()).toBe(20000);expect(c.canPrepare()).toBeTrue();
+    const clear=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Clear selection');
+    clear.click();expect(c.coins()).toEqual([]);http.verify();f.destroy();
+  });
+  it('refuses partial, repeated-vault, stale, oversized and excess-weight groups',async()=>{
+    const {f,c,http,url}=start();http.expectOne(url).flush(review());await until(()=>!c.busy());
+    const a=available(),[first,second]=a.holdings;
+    for(const row of [{...a,truncated:true},{...a,holdings:[first,{...second,vaultLauncherId:first.vaultLauncherId}]},
+      {...a,checkedAt:v.createdAt-100},{...a,holdings:Array(33).fill(first)},{...a,eligibleSupply:15000}]){
+      c.catalog.set(row);c.selectGroup();expect(c.coins()).toEqual([]);
+    }
+    c.catalog.set({...a,kind:'CAST_VOTE',votingClosesAt:v.createdAt+300,consentPackageId:null});
+    f.detectChanges();expect(c.groupAvailable()).toBeFalse();c.selectGroup();expect(c.coins()).toEqual([]);
+    expect(f.nativeElement.textContent).toContain('All eligible SGT holders');
+    expect(f.nativeElement.textContent).not.toContain('Select all');
+    c.catalog.set(a);c.busy.set(true);c.selectGroup();expect(c.coins()).toEqual([]);
+    http.verify();f.destroy();
+  });
+  it('moves focus to this wallet without calling it and accepts a concurrent co-holder receipt for review only',async()=>{
+    const sign=spyOn(TestBed.inject(NativeFounderWallet),'signSunnymeadeLock');
+    const {f,c,http,url}=start();http.expectOne(url).flush(review());await until(()=>!c.busy());f.detectChanges();
+    expect(c.pending(c.review()!)).toBe(1);
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Find my next holding');
+    button.click();expect(document.activeElement?.id).toBe('holding-'+v.packageId+'-1');
+    const action=c.sign(1);
+    http.expectOne(url).flush({...review(),signatures:[{coinId:v.holders[0].request.sgtCoinId,signedAt:v.createdAt+1}]});
+    await action;expect(c.review()?.signatures.length).toBe(1);expect(c.message()).toContain('New signatures');
+    expect(sign).not.toHaveBeenCalled();http.verify();f.destroy();
+  });
+  it('rejects a different saved package even if it adds a signature',async()=>{
+    const sign=spyOn(TestBed.inject(NativeFounderWallet),'signSunnymeadeLock');
+    const {f,c,http,url}=start();http.expectOne(url).flush(review());await until(()=>!c.busy());
+    const action=c.sign(1);http.expectOne(url).flush({...review(),packageId:v.requestDigest,
+      signatures:[{coinId:v.holders[0].request.sgtCoinId,signedAt:v.createdAt+1}]});
+    await action;expect(c.error()).toBeTruthy();expect(c.review()?.signatures.length).toBe(0);
+    expect(sign).not.toHaveBeenCalled();http.verify();f.destroy();
+  });
+  it('recovers from changed inputs without losing the saved review on a failed refresh',async()=>{
+    const {f,c,http,url}=start();http.expectOne(url).flush(review());await until(()=>!c.busy());f.detectChanges();
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Start a fresh holdings check');
+    const path=url.slice(0,url.lastIndexOf('/'))+'/holdings';
+    button.click();http.expectOne(path).flush({}, {status:409,statusText:'Changed'});await until(()=>!c.busy());
+    expect(c.review()?.packageId).toBe(v.packageId);
+    f.detectChanges();button.click();http.expectOne(path).flush(available());await until(()=>!c.busy());
+    expect(c.review()).toBeNull();expect(c.catalog()?.holdings.length).toBe(2);
+    expect(c.coins().length).toBe(0);http.verify();f.destroy();
+  });
 });

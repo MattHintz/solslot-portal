@@ -40,7 +40,7 @@
         <p class="decision-purpose">@if(r.proposal!.statutes?.recordKind==='COLLECTION'){
           Let SGT holders vote on a {{dollars(+r.proposal!.statutes!.record[1])}} collection value for test SOLS swaps.
           The pool could hold up to {{dollars(+r.proposal!.statutes!.record[2])}} in deeds from this collection.
-        }@else{Your signature authorizes SGT holders to vote on this proposal.}</p>
+        }@else{Your signature approves publication. Every eligible SGT holder can vote once voting opens.}</p>
         <dl class="wallet-impact"><dt>Cost to sign</dt><dd>0 TXCH</dd><dt>SGT locked by signing</dt><dd>0 SGT</dd>
           <dt>{{expired(r)?'Review expired':'Approve by'}}</dt><dd>{{chicagoDate(approvalDeadline(r))}}</dd></dl>
         @if(r.proposal!.statutes?.recordKind!=='COLLECTION'){<solslot-generation-asset-intent [bill]="r.proposal!" />}
@@ -109,13 +109,14 @@
   }
   @if(mintSource(); as m){<div class="new-review prepare-kind"><h3>Prepare publication of this test edition</h3>
     <p>{{m.canonicalMetadata.title}} · {{m.funding.length}} SmartDeeds. Both administrators approve the same sealed batch before holders sponsor and vote. Preparing this review does not open a wallet or send a transaction.</p>
-    <label>Second administrator<select [value]="coadministrator()" [disabled]="!!busy()" (change)="coadministrator.set(+$any($event.target).value)">
+    <label>Second publication approver<select [value]="coadministrator()" [disabled]="!!busy()" (change)="coadministrator.set(+$any($event.target).value)">
       <option value="1">Coadministrator 2</option><option value="2">Coadministrator 3</option></select></label>
     <button type="button" class="primary" [disabled]="!canMint() || !!request() && !selected()" (click)="createMint()">Prepare exact test mint publication</button>
     @if(!canMint() && !busy()){<p>Use the saved approval above, or wait for fresh authority with no active vote, pending upgrade or mint pause before preparing another review.</p>}
   </div>}
   @if(showGeneralActions()){<details class="new-review"><summary>Prepare a new reviewed action</summary>
-    <label>Second administrator<select [value]="coadministrator()" [disabled]="!!busy()" (change)="coadministrator.set(+$any($event.target).value)">
+    <p>This choice sets who co-signs the action. The opening snapshot determines who can vote.</p>
+    <label>Second administrator to sign<select [value]="coadministrator()" [disabled]="!!busy()" (change)="coadministrator.set(+$any($event.target).value)">
       <option value="1">Coadministrator 2</option><option value="2">Coadministrator 3</option></select></label>
     <div class="prepare-kind"><h3>Governed upgrade rehearsal</h3><p>Install the reviewed successor that adds read-only PROVE_STATE. Token identities, supply and current assets stay unchanged.</p>
       <label>Reviewed successor source-manifest hash<input type="text" spellcheck="false" autocomplete="off" [value]="sourceManifest()"
