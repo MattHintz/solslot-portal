@@ -82,8 +82,15 @@
       @if (!data.page || data.page.published) {
       <button type="button" [attr.aria-pressed]="tab === 'discussion'" [disabled]="busy || dirty" (click)="tab = 'discussion'">Discussion @if (reported) { · {{ reported }} reported }</button>
       }
+      <button type="button" [attr.aria-pressed]="tab === 'launch'" [disabled]="busy || dirty" (click)="tab = 'launch'">Launch readiness</button>
     </nav>
-    @if (tab === 'updates') {
+    @if (tab === 'launch') {
+      @if (project === '1212-sunnymeade' && !data.page) {
+        <solslot-launch-readiness />
+      } @else {
+        <p role="status">No checkout status is connected to this property. Publishing a listing does not open purchases.</p>
+      }
+    } @else if (tab === 'updates') {
       @if (data.page && !data.page.published) {
         <p class="hint">Updates stay private until you publish this property.</p>
       } @else if (data.page?.draft) {

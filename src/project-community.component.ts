@@ -1,3 +1,4 @@
+import {LaunchReadiness} from './launch-readiness.component';
 import {Component, InjectionToken, Input, OnDestroy, OnInit} from '@angular/core';
 import {PageDraft, PageProfile, PropertyEditor, SavePage, validSlug} from './property-editor.component';
 import {FormsModule} from '@angular/forms';
@@ -67,7 +68,7 @@ function blank(): Entry {
 }
 
 @Component({
-  standalone: true, selector: 'solslot-project-community', imports: [FormsModule, PropertyEditor],
+  standalone: true, selector: 'solslot-project-community', imports: [FormsModule, PropertyEditor, LaunchReadiness],
   templateUrl: './project-community.component.html', styleUrl: './project-community.component.css',
 })
 export class ProjectCommunity implements OnInit, OnDestroy {
@@ -126,7 +127,7 @@ export class ProjectCommunity implements OnInit, OnDestroy {
   }
   project = '';
   feed: Feed|null = null;
-  tab: 'updates'|'discussion' = 'updates';
+  tab: 'updates'|'discussion'|'launch' = 'updates';
   entry = blank();
   replyTo = '';
   reply = '';
@@ -206,6 +207,7 @@ export class ProjectCommunity implements OnInit, OnDestroy {
     if (this.busy || (command && command !== this.review)) return;
     if (project !== this.project) {
       if (this.dirty || !this.projects.some(p => p.id === project)) return;
+      this.tab = 'updates';
       this.project = project;
       this.feed = null;
       this.cancel();

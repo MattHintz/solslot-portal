@@ -1,0 +1,44 @@
+<section aria-label="Launch readiness">
+  <div class="summary">
+    <div role="status" aria-live="polite">
+      <small>SmartDeeds · Mainnet</small>
+      @if (observation; as check) {
+        <h3>Purchases closed</h3>
+        <p>Checkout is waiting for verified sale inventory.</p>
+        <small>Checked <time [attr.datetime]="check.stamp">{{ check.label }}</time></small>
+      } @else if (busy) {
+        <h3>Checking checkout…</h3>
+      } @else {
+        <h3>Status unverified</h3>
+        <p>Couldn’t confirm a current checkout report. Keep purchases on hold and check again.</p>
+      }
+    </div>
+    <button type="button" [disabled]="busy" (click)="refresh()">Check again</button>
+  </div>
+  @if (observation) {
+    <details>
+      <summary>Payment methods · {{ labels.length }} closed</summary>
+      @for (label of labels; track label) {
+        <div class="row"><span>{{ label }}</span><span>Closed</span></div>
+      }
+    </details>
+  }
+  <h4>Before the first sale</h4>
+  <p class="note">Review these items separately. The checkout report only confirms payment availability.</p>
+  <details>
+    <summary>Agreements and payouts</summary>
+    <p>Confirm lender permissions, creditor priority and counsel clearance. Match the signed terms to the holder documents. Verify payouts for partial sales, unsold interests and shortfalls.</p>
+  </details>
+  <details>
+    <summary>Valuation and inventory</summary>
+    <p>Confirm the final vote and applied valuation, then the separate issuance authorization. Match the issued deeds to the approved documents, price and fees. Reconcile available, reserved and delivered deeds.</p>
+  </details>
+  <details>
+    <summary>Buyer verification and delivery</summary>
+    <p>Verify the buyer’s identity, receiving vault and acceptance of the exact terms. Test reservation, payment, confirmed delivery, recovery after interruption and refunds for each method.</p>
+  </details>
+  <details>
+    <summary>Release approval</summary>
+    <p>Review current service checks, backups, rollback and authorization for each method. Publishing property updates cannot open checkout. SOLS orders have a separate review.</p>
+  </details>
+</section>
