@@ -34,6 +34,18 @@ export function blankSource(){
     }))};
 }
 
+// Use the same ceiling and tie order for inspection and preparation. Numeric row order differs.
+function allocation(xchPriceMinor:unknown){
+  const rate=uint64(xchPriceMinor);
+  check(rate>0n);
+  const total=(7500000n*1000000000000n+rate-1n)/rate;
+  check(total>=100n);
+  const order=Array.from({length:100},(_,i)=>'deed.'+i).sort();
+  const amounts=Array.from({length:100},(_,i)=>
+    String(total/100n+(order.indexOf('deed.'+i)<Number(total%100n)?1n:0n)));
+  return {total:String(total),amounts};
+}
+
 export function inspectEdition(data:unknown){
   const wrapped=!!data && typeof data==='object' && Object.hasOwn(data,'schema');
   let source=data;
@@ -55,12 +67,7 @@ export function inspectEdition(data:unknown){
   check(commitments.every(digest) && new Set(commitments).size===commitments.length &&
     (simulation || commitments.every(x=>!reserved.has(x))));
   const missing=[...labels,'xchPriceMinor'].filter(k=>s[k]===null);
-  const rate=s['xchPriceMinor']===null?null:uint64(s['xchPriceMinor']);
-  check(rate===null || rate>0n);
-  const total=rate===null?null:(7500000n*1000000000000n+rate-1n)/rate;
-  check(total===null || total>=100n);
-  // The protocol breaks equal-share remainder ties by lexicographic deed identifiers.
-  const order=Array.from({length:100},(_,i)=>'deed.'+i).sort();
+  const amounts=s['xchPriceMinor']===null?null:allocation(s['xchPriceMinor']).amounts;
   const parents=new Set<string>();
   const rows=source['funding'].map((r:unknown,i:number)=>{
     fields(r,['ordinal','launcherParent','sharePpm','baseUsdMinor','sealedParMojos']);
@@ -72,10 +79,10 @@ export function inspectEdition(data:unknown){
     }
     if(par!==null){
       check(uint64(par)>0n);
-      if(total!==null)check(par===String(total/100n+(order.indexOf('deed.'+i)<Number(total%100n)?1n:0n)));
+      if(amounts)check(par===amounts[i]);
     }
     const gaps=[parent===null?'launcherParent':'',par===null?'sealedParMojos':'',
-      par!==null && rate===null?'xchPriceMinor to check par':''].filter(Boolean);
+      par!==null && !amounts?'xchPriceMinor to check par':''].filter(Boolean);
     const entry=parent!==null && par!==null ? list([bytes(parent),num(10000),num(75000),num(uint64(par))]):null;
     return {ordinal:i+1,gaps,entry};
   });
@@ -102,11 +109,42 @@ export function inspectEdition(data:unknown){
   return {...summary,hashes:{sourceSha256,editionHash,billHash,termsDigest:commitments[4]}};
 }
 
-export function inspectFile(text:string){
+function parseFile(text:string){
   check(text.length<=maxReviewBytes);
   const data:unknown=JSON.parse(text);
   // Reject duplicate keys, lossy numbers and extra documents. Ignore only JSON whitespace outside strings.
   const compact=text.replace(/"(?:[^"\\]|\\.)*"|[\t\r\n ]+/g,part=>part[0]==='"'?part:'');
   check(JSON.stringify(data)===compact);
-  return inspectEdition(data);
+  return data;
+}
+
+export function inspectFile(text:string){
+  return inspectEdition(parseFile(text));
+}
+
+// Only the raw V1 template can be completed. Never derive a draft from a server or simulation wrapper.
+export function prepareParCopy(text:string,pricingRound:string,xchPriceMinor:string){
+  const source=parseFile(text);
+  fields(source,Object.keys(blankSource()));
+  inspectEdition(source);
+  check(digest(pricingRound) && (source['pricingRound']===null || source['pricingRound']===pricingRound));
+  check(source['xchPriceMinor']===null || source['xchPriceMinor']===xchPriceMinor);
+  const {amounts,total}=allocation(xchPriceMinor);
+  const rows=source['funding'];
+  check(Array.isArray(rows));
+  let filled=0;
+  const funding=rows.map((row,i)=>{
+    if(row.sealedParMojos!==null){
+      check(row.sealedParMojos===amounts[i]);
+      return row;
+    }
+    filled++;
+    return {...row,sealedParMojos:amounts[i]};
+  });
+  const copy={...source,pricingRound,xchPriceMinor,funding};
+  const json=JSON.stringify(copy,null,2)+'\n';
+  const report=inspectFile(json);
+  check(!report.wrapped && !report.simulation);
+  return {json,total,filled,pricingRound,xchPriceMinor,missingParents:100-report.ready,
+    missing:report.missing,sourceSha256:hash(canonicalConsent(copy))};
 }

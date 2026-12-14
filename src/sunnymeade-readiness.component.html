@@ -68,6 +68,9 @@
     }
     <h3>Edition checklist</h3>
     <p>100 equal shares of 1% · $750 each plus a $7.50 technology fee. The $870 reference per deed is separate from the purchase price.</p>
+    <p>The terms digest alone does not bind the issuance bill. Include the accepted terms in the metadata
+      committed by the metadata root. Compare the full source SHA-256 with the independent server review.
+      Purchases and checkout remain separate.</p>
     <div class="files">
       <button type="button" (click)="downloadBlank()">Download blank template</button>
       <label>Check a local JSON file
@@ -93,6 +96,36 @@
           <dt>Supplied terms digest</dt><dd>{{hashes.termsDigest}}</dd>
           <dt>Edition hash</dt><dd>{{hashes.editionHash}}</dd>
           <dt>Issuance bill hash</dt><dd>{{hashes.billHash}}</dd></dl>
+      }
+      @if(local() && !r.wrapped){
+        <aside class="review par" aria-label="Calculate par for a local unsigned copy">
+          <h3>Calculate missing par amounts</h3>
+          <p>Use the verified XCH price for this round. This local calculation cannot check the price or its age.
+            It divides the $75,000 base across 100 rows and keeps existing amounts and funding parents.</p>
+          <label>Pricing round ID · 0x and 64 lowercase hex digits
+            <input #round type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+              (input)="resetPar()" [disabled]="saving()">
+          </label>
+          <label>USD cents per XCH · whole number
+            <input #cents type="text" inputmode="numeric" autocomplete="off" (input)="resetPar()" [disabled]="saving()">
+          </label>
+          <button type="button" (click)="calculatePar(round.value,cents.value)" [disabled]="saving()">Calculate locally</button>
+          @if(parError()){<p role="alert">{{parError()}}</p>}
+          @if(par();as copy){
+            <div role="status">
+              <h3>Unsigned copy · Local only</h3>
+              <p>{{copy.filled}} par amounts filled · {{100-copy.filled}} preserved · {{copy.total}} mojos total</p>
+              <p>{{copy.missingParents}} funding parents missing · {{copy.missing.length}} shared fields missing</p>
+              <dl><dt>Pricing round ID</dt><dd>{{copy.pricingRound}}</dd>
+                <dt>USD cents per XCH</dt><dd>{{copy.xchPriceMinor}}</dd>
+                <dt>Copy source SHA-256</dt><dd>{{copy.sourceSha256}}</dd></dl>
+              <p>The checklist still describes the original file. Reopen the copy to check its rows and compare hashes.</p>
+            </div>
+            <button type="button" (click)="downloadPar(round,cents)" [disabled]="saving()">
+              {{saving()?'Rechecking file…':'Download unsigned copy'}}
+            </button>
+          }
+        </aside>
       }
       <p>Review in groups of ten. Each row needs a unique launcher parent and a checked amount in mojos.</p>
       @for(g of r.groups;track g.start){
