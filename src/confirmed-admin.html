@@ -32,6 +32,9 @@
   }
   @if(pairedSeat()){<button type="button" [disabled]="busy()" (click)="repairPair()">Pair my Base wallet again</button>}
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="refresh()">Check saved approvals</button><button type="button" (click)="logout()">Sign out</button></div>
+  @if(readinessSessionEnd();as expires){
+    <solslot-sunnymeade-readiness [sessionEnd]="expires" [read]="readReadiness"/>
+  }
   @for(r of rows();track r.packageId){<article><h2>{{label(r)}}</h2><p>{{r.signatures.length}} of 2 approvals recorded.</p>
   <button type="button" [disabled]="busy()" (click)="selectReview(r)">Review this action</button></article>}
   @empty {

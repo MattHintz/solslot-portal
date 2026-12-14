@@ -1,0 +1,107 @@
+<section aria-label="Sunnymeade issuance dashboard">
+  <header>
+    <div><small>1212 Sunnymeade · Read only</small><h2>100 SmartDeeds in one edition</h2></div>
+    @if(sessionEnd()>clock()){
+      <button type="button" (click)="refresh()" [disabled]="busy()">{{busy()?'Checking…':'Check Mainnet'}}</button>
+    }
+  </header>
+  @if(sessionEnd()<=clock()){
+    <p role="status">Session ended. Sign in again to review the edition.</p>
+  } @else {
+    <p>One issuance vote can cover all 100 rows. This review cannot approve, issue or open checkout.</p>
+    @if(error()){<p role="alert">{{error()}}</p>}
+    @if(current();as s){
+      <small>Checked {{central(s.checkedAt)}} · Statutes revision {{s.statutesRevision}}</small>
+      <div class="stats"><div>Valuation<strong>{{s.valuationApplied?'Applied':'Awaiting application'}}</strong></div>
+        <div>Issued<strong>{{s.issuedCount}} / 100</strong></div></div>
+      @if(s.vote;as v){
+        <h3>{{v.kind==='ISSUANCE'?'Issuance':v.kind==='VALUATION'?'Valuation':v.kind==='ROUTE'?'Route':'Other'}} vote</h3>
+        <p>{{v.yesWeight|number}} SGT in support · {{v.requiredVotes|number}} required · {{v.eligibleSupply|number}} eligible</p>
+        @if(v.closesAt===null){<p>Waiting for the confirmed opening timestamp.</p>}
+        @else if(v.closesAt<=clock()){<p>Voting deadline reached. Verify the closing transaction.</p>}
+        @else{
+          <p>Closes {{central(v.closesAt)}} · {{remaining(v.closesAt-clock())}}</p>
+          @if(v.yesWeight>=v.requiredVotes){<p>Threshold reached. The full voting period still applies.</p>}
+        }
+        <details><summary>Proposal ID</summary><code>{{v.proposalId}}</code></details>
+      }@else{<p>No active vote reported. Confirm the prior result and its application before the next action.</p>}
+      @if(s.nextReview;as r){
+        <aside class="review" aria-label="Next operator review">
+          <small>Next operator review · Read only</small>
+          <h3>{{r.title}}</h3>
+          <p>Transaction block {{r.transactionHeight|number}} · {{central(r.transactionTimestamp)}}</p>
+          <p>Vote deadline {{central(r.closesAt)}} · Reviewed {{central(r.checkedAt)}}</p>
+          <p>No new protocol signatures. The network fee is separate and may require a wallet signature.
+            This review sends nothing and does not confirm execution.</p>
+          <details><summary>Check identifiers and cost</summary>
+            <p>{{r.nativeCost|number}} CLVM cost units. This measures computation only.</p>
+            <dl><dt>Proposal ID</dt><dd>{{r.proposalId}}</dd><dt>Bill hash</dt><dd>{{r.billHash}}</dd>
+              <dt>Protocol commitment</dt><dd>{{r.protocolCommitment}}</dd>
+              <dt>Peak header · block {{r.peakHeight|number}}</dt><dd>{{r.peakHeader}}</dd>
+            </dl>
+          </details>
+        </aside>
+      }
+      @if(!s.issuance && s.vote?.kind==='ISSUANCE'){
+        <p class="pending">This ballot snapshot omits the issuance dossier. Verify the retained edition separately.</p>
+      }@else if(!s.issuance){<p class="pending">Server issuance dossier pending. Local files cannot replace it.</p>}
+      <details>
+        <summary>Payment routes and dependencies</summary>
+        <p>Each wrapped asset needs its own vote and application. Confirm each successor and refresh its route records before the next ballot.</p>
+        @for(r of s.routes;track r.assetId){
+          <div class="line">{{r.label}} <strong>{{r.active?'Route active':'Route pending'}}</strong></div>
+          <code>{{r.assetId}}</code>
+        }
+        <p>Route status alone cannot verify liquidity, current prices, customer eligibility or settlement.</p>
+      </details>
+    }@else if(!busy()){
+      @if(snapshot()){<p class="pending" role="status">Snapshot expired. Refresh to check votes and routes.</p>}
+      <p>Server issuance dossier unverified. Check Mainnet for current dependencies.</p>
+    }
+    @if(!current()?.issuedCount){
+      <details><summary>First valuation window · Central time</summary>
+        @if(clock()<openBefore){
+          <p>For the 72-hour issuance vote to fit, its opening must confirm before {{central(openBefore)}}.</p>
+        }@else{<p>A new 72-hour issuance vote cannot fit in this window.</p>}
+        <p>Issuance must confirm before {{central(expiresAt)}}. Verify the exact applied valuation, funding and vote result independently.</p>
+      </details>
+    }
+    <h3>Edition checklist</h3>
+    <p>100 equal shares of 1% · $750 each plus a $7.50 technology fee. The $870 reference per deed is separate from the purchase price.</p>
+    <div class="files">
+      <button type="button" (click)="downloadBlank()">Download blank template</button>
+      <label>Check a local JSON file
+        <input #field type="file" accept=".json,application/json" (change)="inspect(field)">
+      </label>
+      @if(local()){<button type="button" (click)="clearFile()">Clear local file</button>}
+    </div>
+    <small>Files stay in this browser. No wallet access or upload.</small>
+    @if(fileError()){<p role="alert">{{fileError()}}</p>}
+    @if(readingFile()){<p role="status">Checking local rows…</p>}
+    @else{
+      @let r=report();
+      <h3>{{local()?(r.simulation?'Simulation only':'Local draft'):current()?.issuance?'Unsigned server review':'Blank template'}}</h3>
+      <p role="status">{{r.ready}} of 100 rows complete · {{r.missing.length}} shared fields missing</p>
+      <progress [value]="r.ready" max="100" aria-label="Complete edition rows"></progress>
+      @if(r.missing.length){<p>Missing shared fields</p><ul>@for(name of r.missing;track name){<li><code>{{name}}</code></li>}</ul>}
+      @if(r.hashes;as hashes){
+        @if(local() && current()?.issuance?.hashes;as server){
+          <p>{{!r.simulation && hashes.sourceSha256===server.sourceSha256?'Source matches the unsigned server review.':'Source differs from the server review or is a simulation.'}}</p>
+        }
+        <p>Verify the original terms, funding and price separately. A hash match establishes no authority.</p>
+        <dl><dt>Source SHA-256</dt><dd>{{hashes.sourceSha256}}</dd>
+          <dt>Supplied terms digest</dt><dd>{{hashes.termsDigest}}</dd>
+          <dt>Edition hash</dt><dd>{{hashes.editionHash}}</dd>
+          <dt>Issuance bill hash</dt><dd>{{hashes.billHash}}</dd></dl>
+      }
+      <p>Review in groups of ten. Each row needs a unique launcher parent and a checked amount in mojos.</p>
+      @for(g of r.groups;track g.start){
+        <details class="group"><summary>Rows {{g.start}}–{{g.end}} · {{g.complete}} / 10 complete</summary>
+          @for(row of g.rows;track row.ordinal){
+            <div class="line"><span>Row {{row.ordinal}}</span><code>{{row.gaps.join(', ') || 'Fields checked'}}</code></div>
+          }
+        </details>
+      }
+    }
+  }
+</section>

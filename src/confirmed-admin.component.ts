@@ -1,3 +1,5 @@
+import {SunnymeadeReadiness} from './sunnymeade-readiness.component';
+import {generation as sunnymeadeGeneration} from './mainnet-edition-check';
 import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
 import {Component,DestroyRef,inject,input,signal} from '@angular/core';
 import {HttpClient,HttpHeaders} from '@angular/common/http';
@@ -46,7 +48,7 @@ function baseChallenge(owner:string,nonce:string,at:number,gen:string){
 }
 @Component({
   selector:'solslot-confirmed-approvals', standalone:true, templateUrl:'./confirmed-admin.html',
-  imports:[DatePipe,GenerationSolsBatchesComponent,MainnetHolderDesk,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderVoteTally,ProjectCommunity],
+  imports:[DatePipe,SunnymeadeReadiness,GenerationSolsBatchesComponent,MainnetHolderDesk,GenerationAssetIntentComponent,CommitteeReviewLinkComponent,HolderVoteTally,ProjectCommunity],
   providers:[GenerationSolsBatchesService, {provide:MAINNET_BATCH_ADMIN, useFactory: () => {
     const desk = inject(ConfirmedAdmin);
     return { generation: () => desk.config()?.generation ?? null, jwt: () => desk.batchJwt() };
@@ -89,6 +91,20 @@ export class ConfirmedAdmin {
     if (!permitted()) throw 403;
     return result;
   };
+  readinessSessionEnd(){
+    const s=this.session,p=this.config();
+    return s && p && !this.propertiesDesk() && !this.holderDesk() && s.expires>now() &&
+      this.seat()===s.slot+1 && p.daily?.[s.slot]===s.key && p.generation===sunnymeadeGeneration &&
+      this.valuation?.requestDigest===openingSponsor.publicationDigest ? s.expires : null;
+  }
+  readonly readReadiness=async():Promise<unknown>=>{
+    const s=this.selected(this.session);
+    check(this.readinessSessionEnd());
+    const result=await this.request('GET','/admin/generation/sunnymeade/readiness',null,s);
+    this.selected(s);
+    check(this.readinessSessionEnd());
+    return result;
+  };
   batchJwt(){return this.selected(this.session).token;}
   readonly billLabel=governedBillLabel;
   private http=inject(HttpClient);private session?:Auth;private epoch=0;
@@ -96,7 +112,7 @@ export class ConfirmedAdmin {
   private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
     const headers=s?new HttpHeaders({Authorization:'Bearer '+s.token}):undefined;
     const scopedPath=this.valuation ? environment.faucetApi+'/valuation'+path : environment.faucetApi+path;
-    const deadline=path.endsWith('/collection-valuation/prepare') ? 70_000 : 25_000;
+    const deadline=path.endsWith('/collection-valuation/prepare') || path==='/admin/generation/sunnymeade/readiness' ? 70_000 : 25_000;
     return await firstValueFrom(this.http.request<any>(method,scopedPath,{body,headers}).pipe(timeout(deadline)));
   }
   private selected(s?:Auth){
