@@ -19,3 +19,29 @@ solslot-founders a:focus-visible,solslot-founders summary:focus-visible{outline:
 solslot-founders pre{white-space:pre-wrap;overflow-wrap:anywhere}
 solslot-founders [role=alert]{border-left:3px solid #f0a976;padding:.65rem .9rem;background:#35271f}
 @media(max-width:460px){solslot-founders .wallet-actions{display:grid}}
+
+.sgt-agenda {
+  margin: 1rem 0;
+  color: #173e33;
+  border: 1px solid #cbdcd4;
+  border-radius: .875rem;
+  background: #f7faf5;
+  overflow-wrap: anywhere;
+  font: 400 .94rem/1.5 system-ui, sans-serif;
+  summary {
+    display: list-item;
+    padding: .875rem 1rem;
+    color: #173e33;
+    font: 650 1rem/1.5 system-ui, sans-serif;
+    cursor: pointer;
+  }
+  summary:focus-visible { outline: 3px solid #236980; outline-offset: -3px; border-radius: .875rem; }
+  summary span { display: inline-block; margin-inline-start: .4em; font-size: .8rem; font-weight: 500; color: #456257; }
+  > div { padding: 0 1rem .875rem; }
+  p, small { color: #3d584f; font: 400 .875rem/1.5 system-ui, sans-serif; margin: 0; }
+  ol { list-style: none; margin: .8rem 0; padding: 0; }
+  li { display: grid; grid-template-columns: minmax(4.75rem, 22%) 1fr; column-gap: .6rem; align-items: baseline; border-top: 1px solid #d9e5dd; padding: .7rem 0; }
+  li span { color: #285e4b; font-size: .81rem; font-variant-numeric: tabular-nums; }
+  li strong { font-size: .96rem; color: #173e33; }
+  li small { grid-column: 2; }
+}
