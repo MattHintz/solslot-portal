@@ -154,6 +154,38 @@ class ValuationBuild(unittest.TestCase):
                 'proposalId':review['proposalId'],'requestDigest':review['requestDigest'],
                 'request':{'coadministratorSlot':1,'feeCapMojos':1000}})
             self.assertFalse((root/'.founder-input/pins.ts').exists())
+            # No opt-in, no new generated fields. Existing valuation remains independently required.
+            self.assertEqual(observed[1],dict(observed[0],valuation=observed[1]['valuation']))
+            fields=dict(sourceSha256=digest(40),editionHash=digest(41),billHash=digest(42),termsDigest=digest(43))
+            receipt=dict(schema='solslot.sunnymeade.publication-pins.v1',network='mainnet',
+                releaseManifestHash=m['manifestHash'],generationId=m['generationId'],anchorHash='0x'+sha(anchor_raw),
+                preparationManifestHash='0x'+sha(preparation_raw),sourceManifestHash=digest(17),
+                authorityLauncherId=digest(5),identityLauncherIds=review['identityLauncherIds'],
+                valuationRequestDigest=review['requestDigest'],valuationProposalId=review['proposalId'],**fields)
+            raw=encode(receipt)
+            def attempt(data=raw,*,bind=True,flags=4,valuation=True,expected=None):
+                pin=sha(data) if expected is None else expected
+                selected=encode(dict(json.loads(release),sunnymeadePublicationSha256=pin)) if bind else release
+                (root/'release.json').write_bytes(selected)
+                path=root/'issuance.json';path.write_bytes(data)
+                options=['--sunnymeade-publication',str(path),'--sunnymeade-publication-sha256',pin]
+                args=argv[:2]+[sha(selected)]+(argv[3:] if valuation else argv[3:-4])+options[:flags]
+                with patch.dict(b['build'].__globals__,ROOT=root),patch.object(sys,'argv',args),\
+                        patch('subprocess.check_output',side_effect=git),patch('subprocess.run',side_effect=command):
+                    b['build']()
+            for invalid in [dict(bind=False),dict(flags=2),dict(valuation=False),dict(expected='0'*64),
+                            dict(data=raw+b' ',expected=sha(raw)),dict(data=raw+b' '*4096),
+                            dict(data=raw[:-1]+b',"network":"mainnet"}')]:
+                with self.subTest(case=list(invalid)),self.assertRaises(ValueError):attempt(**invalid)
+            for key in receipt:
+                bad=digest(50) if key not in fields else '0x'+'00'*32
+                with self.subTest(field=key),self.assertRaises(ValueError):attempt(encode(dict(receipt,**{key:bad})))
+            for change in [dict(browser=True),dict(billHash=fields['sourceSha256']),dict(termsDigest=None)]:
+                with self.assertRaises(ValueError):attempt(encode(dict(receipt,**change)))
+            self.assertEqual(len(observed),2)
+            attempt()
+            self.assertEqual(observed[2],dict(observed[1],sunnymeadePublication=fields))
+            self.assertFalse((root/'.founder-input/pins.ts').exists())
 
 if __name__=='__main__':unittest.main()
 

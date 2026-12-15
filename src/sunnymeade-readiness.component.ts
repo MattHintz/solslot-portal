@@ -1,3 +1,4 @@
+import {PublicationSeat,Receipt,sameSource} from './sunnymeade-publication';
 import {currentReview} from './sunnymeade-next-review';
 import {Component,DestroyRef,computed,inject,input,signal} from '@angular/core';
 import {DecimalPipe} from '@angular/common';
@@ -14,6 +15,57 @@ export class SunnymeadeReadiness {
   readonly read=input.required<()=>Promise<unknown>>();
   readonly sessionEnd=input.required<number>();
   readonly clock=voteClock();
+  readonly publication=input<()=>PublicationSeat|null>(()=>null);
+  readonly saved=signal<Receipt|null>(null);
+  readonly pending=signal(false);
+  readonly warning=signal('');
+  readonly unavailable=signal(false);
+  readonly nextAction=computed(()=>{
+    const s=this.current(),at=this.clock();
+    if(!s)return '';
+    if(s.issuedCount===100)return 'Reconcile the 100 original deed coins with custody. Confirm checkout separately before inviting buyers.';
+    if(s.issuedCount>0)return 'Stop and reconcile the partial inventory. Do not submit another edition.';
+    const vote=s.vote;
+    if(vote?.kind==='ISSUANCE'){
+      if(vote.closesAt===null)return 'Verify the opening block and confirm the issuance clock on Chia.';
+      if(vote.closesAt>=expiresAt)return 'The issuance vote ends outside the first valuation window. Review pricing before proceeding.';
+      if(at>=vote.closesAt)return 'Check the confirmed result before closing this vote. Only a ratified edition can proceed to mint review.';
+      return 'Collect fresh SGT support for this issuance. The earlier valuation votes do not carry over.';
+    }
+    if(at>=this.openBefore)return 'Check the issuance history first. A new vote needs another valuation window.';
+    if(vote?.kind==='VALUATION')return vote.closesAt!==null && at>=vote.closesAt?
+      'Check for a closing receipt. If the vote passed, verify finalization and application before starting issuance.':
+      'Prepare the approved documents and 100 funding inputs while voting continues.';
+    if(vote)return 'Verify the current ballot and its outcome before another proposal.';
+    if(!s.valuationApplied)return 'Check the prior result and confirm the applied valuation on Mainnet.';
+    return 'Review the approved edition, collect both seat approvals and confirm SGT sponsorship before the deadline.';
+  });
+  eligible(){
+    const seat=this.publication()(),report=this.local(),status=this.current();
+    return seat && report?.hashes && !report.simulation && report.ready===100 &&
+      sameSource(report.hashes,seat.source) && status?.valuationApplied && status.issuedCount===0 &&
+      !status.vote && status.statutesRevision===1 && status.routes.every(r=>!r.active) &&
+      status.checkedAt>=1797288057 && this.clock()<this.openBefore?seat:null;
+  }
+  async reviewPublication(action:'read'|'prepare'|'sign'){
+    const seat=this.eligible(),report=this.local(),session=this.sessionEnd(),ticket=this.ticket,prior=this.saved();
+    if(!seat || !report?.hashes || this.pending() || this.busy() || (action==='sign' &&
+      (!prior || this.unavailable() || prior.seats.includes(seat.slot))))return;
+    const current=()=>this.live && ticket===this.ticket && !!this.eligible() && this.local()===report &&
+      this.eligible()?.slot===seat.slot && this.sessionEnd()===session && now()<session &&
+      now()<this.openBefore && fresh(this.current()!.checkedAt,now());
+    if(!current())return;
+    this.pending.set(true);this.warning.set('');
+    try{
+      const saved=await seat.invoke({action,source:report.hashes,prior:prior??undefined,current});
+      if(current()){this.saved.set(saved);this.unavailable.set(false);}
+    }catch{
+      if(this.live && ticket===this.ticket){
+        this.unavailable.set(true);
+        this.warning.set('Receipt unavailable. Check Mainnet and reload saved approvals before another wallet request.');
+      }
+    }finally{if(this.live)this.pending.set(false);}
+  }
   readonly central=centralTime;
   readonly remaining=remaining;
   readonly expiresAt=expiresAt;
@@ -50,7 +102,7 @@ export class SunnymeadeReadiness {
     }finally{if(this.live)this.busy.set(false);}
   }
   clearFile(){
-    this.ticket++;this.raw=undefined;this.resetPar();this.local.set(null);this.fileError.set('');this.readingFile.set(false);
+    this.ticket++;this.saved.set(null);this.warning.set('');this.unavailable.set(false);this.raw=undefined;this.resetPar();this.local.set(null);this.fileError.set('');this.readingFile.set(false);
   }
   async inspect(field:HTMLInputElement){
     const file=field.files?.[0];

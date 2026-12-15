@@ -90,11 +90,47 @@ def valuation_selection(raw, expected_sha256, confirmed):
     return {'proposalId':review['proposalId'],'requestDigest':review['requestDigest'],
             'request':{'coadministratorSlot':request['coadministratorSlot'],'feeCapMojos':request['feeCapMojos']}}
 
+def publication_selection(raw, expected_sha256, release_raw, pins):
+    """Select four hashes only after the original build verified all three prior inputs.
+
+    A separate pin inside the independently pinned release receipt is mandatory.
+    Supplying a worksheet, review or digest on the command line cannot opt it in.
+    """
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:raise ValueError('Duplicate publication or release field')
+            result[key]=value
+        return result
+    def digest(value):
+        return type(value) is str and re.fullmatch(r'0x[0-9a-f]{64}',value) and int(value[2:],16)!=0
+    if not (0<len(raw)<=4096 and isinstance(expected_sha256,str) and
+            hashlib.sha256(raw).hexdigest()==expected_sha256 and
+            json.loads(release_raw,object_pairs_hook=unique).get('sunnymeadePublicationSha256')==expected_sha256 and
+            pins.get('chain')==8453 and 'confirmed' in pins and 'valuation' in pins):
+        raise ValueError('Sunnymeade requires a release-bound independent pin and confirmed valuation')
+    c=pins['confirmed'];v=pins['valuation']
+    scope={'schema':'solslot.sunnymeade.publication-pins.v1','network':'mainnet',
+           'releaseManifestHash':pins['release'],'generationId':c['generation'],'anchorHash':c['anchor'],
+           'preparationManifestHash':c['preparation'],'sourceManifestHash':c['source'],
+           'authorityLauncherId':c['authority'],'identityLauncherIds':c['identities'],
+           'valuationRequestDigest':v['requestDigest'],'valuationProposalId':v['proposalId']}
+    publication=json.loads(raw,object_pairs_hook=unique)
+    keys=('sourceSha256','editionHash','billHash','termsDigest')
+    if not (type(publication) is dict and set(publication)==set(scope).union(keys) and
+            all(publication[k]==value for k,value in scope.items()) and
+            pins['ceremony']==c['generation'] and v['request']['coadministratorSlot']==1 and
+            all(digest(publication[k]) for k in keys) and len({publication[k] for k in keys})==4):
+        raise ValueError('Sunnymeade publication differs from confirmed build scope')
+    return {k:publication[k] for k in keys}
+
 def build():
     p=argparse.ArgumentParser(); p.add_argument('evidence',type=Path); p.add_argument('sha256')
     p.add_argument('--preparation',type=Path);p.add_argument('--preparation-hash');p.add_argument('--anchor',type=Path);p.add_argument('--anchor-hash')
     p.add_argument('--valuation-review',type=Path,help='Saved Mainnet collection publication review, independently reviewed for this private desk')
     p.add_argument('--valuation-review-sha256',help='Independent SHA-256 pin for the exact saved review bytes')
+    p.add_argument('--sunnymeade-publication',type=Path,help='Private issuance pin receipt, not an edition worksheet')
+    p.add_argument('--sunnymeade-publication-sha256',help='SHA-256 also pinned by the independently selected release receipt')
     args=p.parse_args()
     git=lambda *v:subprocess.check_output(['git',*v],cwd=ROOT,text=True).strip()
     if git('status','--porcelain','--untracked-files=normal'):raise ValueError('Build a clean reviewed revision')
@@ -110,6 +146,11 @@ def build():
             raise ValueError('Valuation build requires its saved review, exact SHA-256 and confirmed Mainnet evidence')
         with args.valuation_review.open('rb') as f:
             pins['valuation']=valuation_selection(f.read(2**20+1),args.valuation_review_sha256,pins['confirmed'])
+    if args.sunnymeade_publication is not None or args.sunnymeade_publication_sha256 is not None:
+        if not args.sunnymeade_publication or not args.sunnymeade_publication_sha256 or 'valuation' not in pins:
+            raise ValueError('Sunnymeade requires both publication inputs and a confirmed valuation')
+        with args.sunnymeade_publication.open('rb') as f:
+            pins['sunnymeadePublication']=publication_selection(f.read(4097),args.sunnymeade_publication_sha256,raw,pins)
     out=ROOT/'.founder-input';out.mkdir(exist_ok=True)
     generated=out/'pins.ts'
     with generated.open('x') as f:f.write('export const pins = '+json.dumps(pins)+';\n')
