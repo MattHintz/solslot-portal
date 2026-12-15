@@ -1,3 +1,4 @@
+import {DeskPairing} from './desk-pairing';
 import {privatePairingQr} from '../utils/private-pairing-qr';
 import { Injectable, signal } from '@angular/core';
 import { concat, getBytes, hexlify, sha256, toUtf8Bytes } from 'ethers';
@@ -91,6 +92,47 @@ export class NativeFounderWallet {
   readonly stage=signal('');
   private client?:SignClient; private clientInit?:Promise<SignClient>;
   private pending=new AbortController();private session?:WsSession; private app?:NativeWalletApp; private revision=0; private binding=''; private address=''; private key=''; private pinnedAddress='';
+  readonly deskPairing=new DeskPairing('sage');
+  private deskSession=false;
+  private supportsDesk(s:WsSession){
+    const n=s.namespaces?.['chia'];
+    return !!n && Object.keys(s.namespaces).length===1 && n.accounts?.length===1 &&
+      /^chia:mainnet:[^:]+$/.test(n.accounts[0]) && (!n.chains || n.chains.length===1&&n.chains[0]===CHAIN) &&
+      [addressMethod('sage'),signMethod('sage'),'chip0002_signCoinSpends'].every(m=>n.methods?.includes(m));
+  }
+  assertDeskWallet(wallet:string){
+    if(!this.deskSession || !this.key || wallet!=='chia_bls:'+this.key || !this.supportsDesk(this.guard(this.revision)))return abort();
+  }
+  rememberDesk(trust:boolean){
+    if(!this.deskSession||!this.key)return false;
+    const s=this.guard(this.revision);
+    return this.supportsDesk(s)&&this.deskPairing.save(s,this.key,trust);
+  }
+  private async resumeDesk(client:SignClient,rev:number){
+    const hint=this.deskPairing.saved();
+    if(!hint)return;
+    this.stage.set('Checking your saved Sage connection…');
+    try{
+      const matches=client.session.getAll().filter(s=>this.deskPairing.matches(hint,s)&&this.supportsDesk(s));
+      if(matches.length!==1) return abort();
+      const {topic}=matches[0];
+      await timed(client.ping({topic}),6500,this.pending.signal);
+      if(rev!==this.revision)return abort();
+      const s=client.session.get(topic);
+      if(s.topic!==topic||!this.deskPairing.matches(hint,s)||!this.supportsDesk(s))return abort();
+      this.session=s;this.binding=JSON.stringify(s.namespaces);
+      const key=await this.currentAddress(rev);
+      if(!this.deskPairing.verifies(hint,this.guard(rev),key))return abort();
+      this.key=this.address=key;
+      this.stage.set('Review the administrator message in Sage.');
+      return 'chia_bls:'+key;
+    }catch{
+      if(rev!==this.revision)return abort();
+      // Do not disconnect, sign with or silently replace a saved session on a failed probe.
+      this.session=undefined;
+      throw new Error('Could not verify your saved connection. Open Sage and try again, or forget the saved wallet to pair again.');
+    }
+  }
   private async transport():Promise<SignClient> {
     if(!this.clientInit) this.clientInit=(async()=>{
       const {default:Client}=await import('@walletconnect/sign-client');
@@ -104,7 +146,7 @@ export class NativeFounderWallet {
     if(revision!==this.revision || !this.client || !this.session || !this.app) return abort();
     const current=this.client.session.get(this.session.topic);
     const ns=current.namespaces['chia'];
-    if(current.expiry<=Date.now()/1000 || !ns || JSON.stringify(current.namespaces)!==this.binding ||
+    if(current.topic!==this.session.topic || !Number.isSafeInteger(current.expiry) || current.expiry<=Date.now()/1000 || !ns || JSON.stringify(current.namespaces)!==this.binding ||
       ns.accounts.length!==1 || !/^chia:mainnet:[^:]+$/.test(ns.accounts[0]) ||
       ![signMethod(this.app),addressMethod(this.app)].every(m=>ns.methods.includes(m))) return abort();
     return current;
@@ -138,15 +180,23 @@ export class NativeFounderWallet {
     if(await this.currentAddress(rev)!==address) return abort();
     return {key,sig};
   }
-  async connect(app:NativeWalletApp,referenceAddress='',spends=false):Promise<string>{
+  async connect(app:NativeWalletApp,referenceAddress='',spends=false,allowDeskResume=false):Promise<string>{
     if (environment.chiaNetwork!=='mainnet' || !environment.walletConnectProjectId) throw new Error('Mainnet wallet pairing is unavailable.');
     if(referenceAddress && (app!=='reference' || !addrOk(referenceAddress)))throw new Error('Enter the original Chia mainnet address for this administrator.');
-    if(this.app===app && this.key && this.pinnedAddress===referenceAddress && (!spends || this.session?.namespaces['chia']?.methods.includes('chip0002_signCoinSpends'))){const revision=this.revision;
+    const desk=app==='sage'&&spends&&allowDeskResume;
+    if(this.app===app && this.deskSession===desk && this.key && this.pinnedAddress===referenceAddress && (!spends || this.session?.namespaces['chia']?.methods.includes('chip0002_signCoinSpends'))){const revision=this.revision;
       try{if(await this.currentAddress(revision)===this.address)return 'chia_bls:'+this.key;}catch{}
+      if(revision!==this.revision)return abort();
+      if(desk)throw new Error('The Sage wallet changed or is unavailable. Check your wallet or forget the saved wallet to pair again.');
     }
-    this.reset(); const rev=this.revision; this.app=app;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
+    this.reset(); const rev=this.revision; this.app=app;this.deskSession=desk;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
     try{
       const client=await timed(this.transport(),15_000,this.pending.signal);if(rev!==this.revision)return abort();
+      if(desk){
+        const restored=await this.resumeDesk(client,rev);
+        if(rev!==this.revision)return abort();
+        if(restored)return restored;
+      }
       const methods=[addressMethod(app),signMethod(app),...(spends?['chip0002_signCoinSpends']:[])];
       const {uri,approval}=await timed(client.connect({requiredNamespaces:{chia:{chains:[CHAIN],methods,events:[]}}}),15_000,this.pending.signal);
       if(rev!==this.revision)return abort();
@@ -154,7 +204,7 @@ export class NativeFounderWallet {
       this.pairing.set(uri);void privatePairingQr(uri).then(png=>{if(rev===this.revision&&this.pairing()===uri)this.qr.set(png);}).catch(()=>{});this.stage.set('Approve the connection in your Chia wallet.');
       const session=await timed(approval().then(s=>{if(rev!==this.revision){void client.disconnect({topic:s.topic,reason:{code:6000,message:'Pairing expired'}}).catch(()=>{});return abort();}return s;}),120_000,this.pending.signal);
       if(rev!==this.revision){void client.disconnect({topic:session.topic,reason:{code:6000,message:'Pairing cancelled'}}).catch(()=>{});return abort();}
-      this.session=session;this.binding=JSON.stringify(session.namespaces);this.guard(rev);this.pairing.set(null);this.qr.set('');
+      this.session=session;this.binding=JSON.stringify(session.namespaces);this.guard(rev);if(desk&&!this.supportsDesk(session))return abort();this.pairing.set(null);this.qr.set('');
       this.address=await this.currentAddress(rev);
       if(app==='sage'){this.key=this.address;this.stage.set('Review the administrator message in Sage.');return 'chia_bls:'+this.key;}
       this.stage.set('Sign the address check, then the administrator message. Both cost zero XCH.');
@@ -205,7 +255,8 @@ export class NativeFounderWallet {
     }finally{this.stage.set('');}
   }
   reset():void {
-    ++this.revision;this.pending.abort();this.pending=new AbortController(); const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
+    if(this.deskSession && this.session)this.deskPairing.clear();
+    this.deskSession=false;++this.revision;this.pending.abort();this.pending=new AbortController(); const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
     this.pairing.set(null);this.qr.set('');this.stage.set('');
     if(old&&this.client)void this.client.disconnect({topic:old.topic,reason:{code:6000,message:'Closed founder desk connection'}}).catch(()=>{});
   }

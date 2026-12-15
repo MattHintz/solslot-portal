@@ -18,13 +18,13 @@ import { FounderRecovery } from './founder-recovery.component';
   templateUrl: './founders.html', styleUrl:'./founder-desk.component.scss'
 })
 export class FounderDesk extends GenesisComponent {
-  readonly hasHolderLink=!!(pins as {valuation?:unknown}).valuation && mainnetDigest(new URLSearchParams(location.search).get('review'));
+  get hasHolderLink(){return !!(pins as {valuation?:unknown}).valuation && mainnetDigest(new URLSearchParams(location.search).get('review'));}
   readonly holderDesk=signal(location.hash==='#committee');
   private readonly canManage = inject(DESK_COMMUNITY_ENABLED);
   readonly hasProperties = this.canManage(true);
   readonly propertiesDesk = signal(this.canManage());
   // A relative fragment resolves against <base>, which can reload index.html and lose the session.
-  readonly currentPath = location.pathname + location.search;
+  get currentPath(){return location.pathname + location.search;}
   readonly isOperational=signal(this.propertiesDesk() || this.holderDesk() || location.hash==='#approvals');
   readonly recoveryMode = signal<'setup' | 'verify' | null>(null);
   private founderInitialized=false;
@@ -51,8 +51,12 @@ export class FounderDesk extends GenesisComponent {
         window.location.reload();
         return;
       }
-      this.native.reset();
-      this.remote.reset();
+      const withinReview=this.isOperational() && !this.propertiesDesk() &&
+        (window.location.hash==='#committee' || window.location.hash==='#approvals');
+      if(!withinReview){
+        this.native.reset();
+        this.remote.reset();
+      }
       this.recoveryMode.set(null);
       this.holderDesk.set(window.location.hash === '#committee');
       this.propertiesDesk.set(this.canManage());

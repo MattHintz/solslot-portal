@@ -26,8 +26,7 @@
   <p>Open WalletConnect in your wallet. Scan or paste the link there and check the Solslot name. Keep the link private.</p>
   <div class="wallet-actions"><button type="button" (click)="copyPairing()">Copy Base pairing link</button><button type="button" (click)="remote.reset()">Cancel pairing</button></div></section>}
 
-@if(holderDesk()){<solslot-confirmed-approvals [holderDesk]="true"/>}
-@else if(isOperational()){<solslot-confirmed-approvals [propertiesDesk]="propertiesDesk()"/>}
+@if(isOperational()){<solslot-confirmed-approvals [holderDesk]="holderDesk()" [propertiesDesk]="propertiesDesk()"/>}
 @else if(recoveryMode() === 'verify' || (recoveryMode() === 'setup' && workspace()?.session?.wallet)) {
   @defer {
     <solslot-founder-recovery

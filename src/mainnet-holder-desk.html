@@ -29,6 +29,7 @@
     <div>
       <strong>{{r.signatures.length}} of {{r.holders.length}} authorizations recorded</strong>
       @if(expired(r)){<p>This signing window ended. Refresh eligible SGT to check the current proposal.</p>}
+      @else if(r.stage==='READY' && r.kind==='OPEN_PROPOSAL'){<p role="status"><strong>Sponsorship recorded.</strong> No further holder signature is needed for this review. Opening the vote on Chia is a separate step.</p>}
       @else if(r.stage==='READY'){<p>Ready for operator review. Confirm the transaction on Chia to verify the tally.</p>}
       @else if(pending(r)>0){
         <p>{{pending(r)}} left for this wallet. Sign by {{central(r.expiresAt)}}.</p>
@@ -61,7 +62,7 @@
     }
     </solslot-holder-authorization-row>
   }
-  @if(r.stage==='READY' && !expired(r)){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
+  @if(r.kind!=='OPEN_PROPOSAL' && r.stage==='READY' && !expired(r)){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
   <details><summary>Review identifiers</summary><dl><dt>Publication</dt><dd><code>{{scope().publication}}</code></dd>
     <dt>Holder package</dt><dd><code>{{r.packageId}}</code></dd></dl></details>
   <button type="button" [disabled]="busy()" (click)="restore(r.packageId)">Check recorded holder authorizations</button>
