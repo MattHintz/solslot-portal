@@ -1,3 +1,4 @@
+import {DeskPairing} from './desk-pairing';
 import {privatePairingQr} from '../utils/private-pairing-qr';
 import {Injectable,signal} from '@angular/core';
 import {getAddress,id,verifyTypedData} from 'ethers';
@@ -62,6 +63,27 @@ export class MainnetBaseWalletConnect {
   readonly uri=signal('');readonly qr=signal('');readonly status=signal('');
   private client?:SignClient;private initializing?:Promise<SignClient>;private session?:Session;private selected='';
   private provider?:InjectedEthereum;private epoch=new AbortController();private onDisconnect=new Set<EventFn>();private busy=false;
+  readonly deskPairing=new DeskPairing('base');
+  private deskSession=false;
+  rememberDesk(trust:boolean){
+    return this.deskSession && this.deskPairing.save(this.guard(this.epoch.signal),this.selected,trust);
+  }
+  private async resumeDesk(cl:SignClient,e:AbortSignal){
+    const hint=this.deskPairing.saved();
+    if(!hint)return;
+    this.status.set('Checking your saved Base connection…');
+    try{
+      const matches=cl.session.getAll().filter(s=>this.deskPairing.matches(hint,s));
+      if(matches.length!==1)throw changed();
+      const {topic}=matches[0];
+      await timebound(cl.ping({topic}),e,6500);
+      const s=cl.session.get(topic);
+      if(e.aborted||s.topic!==topic||!this.deskPairing.verifies(hint,s,accountOf(s)))throw changed();
+      return s;
+    }catch{
+      throw new DeskError('Could not verify your saved connection. Open your wallet and try again, or forget the saved wallet to pair again.');
+    }
+  }
   private async createClient():Promise<SignClient>{
     const {default:Client}=await import('@walletconnect/sign-client');
     return Client.init({projectId:environment.walletConnectProjectId,logger:'silent',metadata:{name:'Solslot administrator',description:'Sign reviewed administrator messages on Base mainnet',url:'https://solslot.com',icons:['https://solslot.com/favicon.ico']}});
@@ -90,6 +112,8 @@ export class MainnetBaseWalletConnect {
   assertAccount(address:string){this.guard(this.epoch.signal);if(getAddress(address)!==this.selected)throw changed();}
   private release(topic:string){void this.client?.disconnect({topic,reason:{code:6000,message:'Administrator session ended'}}).catch(()=>{});}
   reset(){
+    if(this.deskSession && this.session)this.deskPairing.clear();
+    this.deskSession=false;
     this.remember();const topic=this.session?.topic;this.session=undefined;this.epoch.abort();this.epoch=new AbortController();
     this.selected='';this.provider=undefined;this.busy=false;this.uri.set('');this.qr.set('');this.status.set('');
     for(const f of [...this.onDisconnect])f();this.onDisconnect.clear();if(topic)this.release(topic);
@@ -113,14 +137,15 @@ export class MainnetBaseWalletConnect {
       return live;
     }catch{if(!e.aborted)this.remember();return;}
   }
-  async connect():Promise<InjectedEthereum>{
+  async connect(desk=false):Promise<InjectedEthereum>{
     requireMainnet();
+    if(this.provider&&desk!==this.deskSession)this.reset();
     if(this.provider){try{this.guard(this.epoch.signal);return this.provider;}catch{this.reset();}}
     if(this.busy)throw new DeskError('Finish the current wallet request or cancel pairing first.');
-    this.busy=true;const e=this.epoch.signal;this.status.set('Preparing a private Base WalletConnect link…');
+    this.busy=true;this.deskSession=desk;const e=this.epoch.signal;this.status.set('Preparing a private Base WalletConnect link…');
     try{
       const cl=await timebound(this.transport(),e,20_000);if(e.aborted)throw changed();
-      let s=await this.resume(cl,e);
+      let s=desk?await this.resumeDesk(cl,e):await this.resume(cl,e);
       if(e.aborted)throw changed();
       if(!s){
         const proposal=await timebound(cl.connect({requiredNamespaces:{eip155:{chains:[chain],methods:[method],events:['chainChanged','accountsChanged']}}}),e,20_000);
@@ -131,7 +156,7 @@ export class MainnetBaseWalletConnect {
         const pending=proposal.approval().then(s=>{if(e.aborted){this.release(s.topic);throw changed();}this.session=s;return s;});
         s=await timebound(pending,e,125_000);
       }
-      this.session=s;this.selected=accountOf(s);this.guard(e);this.remember(s);
+      this.session=s;this.selected=accountOf(s);this.guard(e);if(!desk)this.remember(s);
       this.status.set('Base wallet connected. Review the readable message when requested.');
       const provider:InjectedEthereum={
         on:(event,f)=>{if(event==='disconnect'&&!e.aborted)this.onDisconnect.add(f);},

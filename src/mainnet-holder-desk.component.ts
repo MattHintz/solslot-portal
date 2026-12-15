@@ -1,4 +1,4 @@
-import {Component, DestroyRef, inject, input, OnInit, signal} from '@angular/core';
+import {Component, DestroyRef, inject, input, OnInit, output, signal} from '@angular/core';
 import {centralTime,voteClock} from './mainnet-vote-clock';
 import {DatePipe,DecimalPipe} from '@angular/common';
 import {HttpClient, HttpHeaders} from '@angular/common/http';
@@ -63,6 +63,7 @@ export class MainnetHolderDesk implements OnInit {
   readonly busy=signal(false);readonly message=signal('');readonly error=signal('');
   private readonly http=inject(HttpClient);private readonly native=inject(NativeFounderWallet);
   private readonly evm=inject(EvmWalletService);
+  readonly expiredLogin=output<void>();
   private active=true;
   constructor(){inject(DestroyRef).onDestroy(()=>{this.active=false;});}
   ngOnInit(){
@@ -81,8 +82,11 @@ export class MainnetHolderDesk implements OnInit {
   private async run(action:(s:HolderSession)=>Promise<void>){
     if(this.busy())return;
     this.busy.set(true);this.message.set('');this.error.set('');
-    try{const s=this.session();this.current(s);await action(s);}
-    catch(e:any){if(this.active)this.error.set(e?.status===401?'Your holder session expired. Sign in again to resume this review.':
+    const s=this.session(),credential=s.token;
+    try{this.current(s);await action(s);}
+    catch(e:any){
+      if(this.active && e?.status===401 && this.session()===s && credential===s.token)this.expiredLogin.emit();
+      if(this.active)this.error.set(e?.status===401?'Your holder session expired. Sign in again to resume this review.':
       e?.status===403?'This wallet is not authorized for these holdings.':
       e?.status===503?'Current Mainnet evidence is unavailable. Check the saved review again.':
       e?.status===409?'The proposal stage or selected holdings changed. Reload the holdings or saved review.':

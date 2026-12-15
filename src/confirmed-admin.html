@@ -1,21 +1,51 @@
 <section aria-labelledby="confirmed-action">
 @if (!propertiesDesk()) {<span class="eyebrow">Chia mainnet · After genesis</span>}
 <h1 id="confirmed-action">{{holderDesk()?'Sunnymeade holder committee':propertiesDesk()?'Properties':'Administrator approvals'}}</h1>
-@if(holderDesk()){<p>Sign in with the enrolled wallet that controls your Mainnet SGT custody vault.</p>}
+@if(holderDesk()){
+  @if(seat()===null){<p>Use the wallet that controls your Mainnet SGT vault.</p>}
+}
 @else if(propertiesDesk()){
   @if(seat()===null){<p>Sign in with your administrator wallet to edit listings, post updates and create properties.</p>}
 }
-@else{<p>Review saved proposals and sign with the wallet enrolled for your seat.</p>}
+@else if(seat()!==null || !linkedPackage){<p>Review proposals with the wallet enrolled for your seat.</p>}
 @if(!config() && propertiesDesk()){<p role="status">Property management is unavailable.</p>}
 @else if(!config()){<p role="status">Approvals open after genesis confirms on Chia. No signature is needed yet.</p>}
 @else if(seat()===null){
   @if(!propertiesDesk() && valuation && linkedPackage && !holderDesk()){<p>Sign in with your enrolled administrator wallet to return to this Sunnymeade review.</p>}
   @if(propertiesDesk()){<p>Signing in is free and only verifies your identity.</p>}
-  @else{<p>Signing in costs zero and approves no proposal. Sage supports signing the Chia identity transaction. Chia Blockchain can be used for founder enrollment and receiving-vault confirmation.</p>}
+  @else{<p>Sign-in is free. Voting and sponsorship each need a separate signature.</p>}
+  @if(!propertiesDesk()){
+    <div class="desk-pairing">
+      @if(savedWallet(); as wallet){
+        <div class="desk-saved">
+          <strong>Saved wallet · {{wallet}}</strong>
+          <button type="button" [disabled]="busy()" (click)="logout()">Forget saved wallet</button>
+        </div>
+      }
+      <label><input type="checkbox" [checked]="trust()" [disabled]="busy()" (change)="trust.set($any($event.target).checked)">
+        Remember my wallet for up to 24 hours</label>
+      <small>Use only on a private device. Leave unchecked to reuse Sage or Base WalletConnect in this tab only.</small>
+    </div>
+  }
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
   <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
-  @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
+  @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div>@if(!propertiesDesk()){
+    <p class="desk-hint">Check every request in your wallet. Decline blind signing.</p>
+    <details class="desk-help"><summary>Using a hardware wallet?</summary>
+      <p>Pair a compatible companion app on Base or choose its browser extension. Sage supports Chia identity transactions. Chia Blockchain supports founder enrollment and vault confirmation.</p>
+    </details>
+  }@else{<p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>}
 } @else {
+  @if(storageWarning()){<p role="status">This browser could not remember your connection. You can continue in this tab.</p>}
+  @if(activity.warning();as until){
+    <div class="desk-pairing" role="status">
+      <span>Sign-in expires at {{until*1000|date:'mediumTime'}}.</span>
+      @if(activity.canRenew()){
+        @if(activity.unavailable()){<p>Could not renew your sign-in. Try again before it expires.</p>}
+        <button type="button" [disabled]="activity.renewing()" (click)="renew()">{{activity.renewing()?'Checking sign-in…':'Stay signed in'}}</button>
+      }@else{<span>Sign in again when this session ends.</span>}
+    </div>
+  }
   @if(!propertiesDesk()){
 <details class="sgt-agenda">
   <summary>SGT voting schedule <span>Proposed order</span></summary>
@@ -37,7 +67,7 @@
   @if(holderDesk()){
     <button type="button" (click)="logout()">Sign out of holder review</button>
     @if(holderScope();as scope){
-      <solslot-mainnet-holder-desk [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
+      <solslot-mainnet-holder-desk (expiredLogin)="expire()" [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
     }@else{<p>Open the holder link from the saved Sunnymeade publication to review the exact proposal.</p>}
   } @else if(propertiesDesk()){
     <div class="wallet-actions"><span>Administrator {{seat()}}</span><button type="button" (click)="logout()">Sign out</button></div>
@@ -103,7 +133,7 @@
             <solslot-holder-vote-tally [yesWeight]="status.yesWeight" [requiredVotes]="status.requiredVotes" [eligibleSupply]="status.eligibleSupply"/>
           }
           @if(status.stage==='READY_FOR_SPONSOR' || status.stage==='VOTING'){
-            <a [href]="reviewLink(r).replace('#approvals','#committee')">Open the Sunnymeade holder committee</a>
+            <a [href]="reviewLink(r).replace('#approvals','#committee')" (click)="openCommittee($event,r)">Open the Sunnymeade holder committee</a>
           }
           @if(status.sponsorHandoff;as handoff){
             <p>The opening requires at least {{handoff.minimumEligibleSgt}} eligible SGT. The reviewed fee ceiling is {{handoff.feeCapMojos}} mojos.</p>

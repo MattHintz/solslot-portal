@@ -2,7 +2,8 @@ import {Command,Receipt,Source,PublicationSeat,verifyPublication,sameSource,open
 import {SunnymeadeReadiness} from './sunnymeade-readiness.component';
 import {generation as sunnymeadeGeneration} from './mainnet-edition-check';
 import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
-import {Component,DestroyRef,inject,input,signal} from '@angular/core';
+import {DeskActivity} from './desk-activity';
+import {Component,DestroyRef,NgZone,inject,input,signal} from '@angular/core';
 import {HttpClient,HttpHeaders} from '@angular/common/http';
 import {DatePipe} from '@angular/common';
 import {firstValueFrom,timeout} from 'rxjs';
@@ -67,18 +68,34 @@ export class ConfirmedAdmin {
   readonly openingError=signal('');
   private openingRequest=0;
   readonly holderDesk=input(false);
-  readonly linkedBallot=new URLSearchParams(location.search).get('ballot');
+  get linkedBallot(){return new URLSearchParams(location.search).get('ballot');}
   holderSession(){return this.session;}
   holderScope(){
     const v=this.valuation,generation=this.config()?.generation,publication=this.linkedPackage;
     if(!generation || !mainnetDigest(publication) || !v || !mainnetDigest(v.proposalId) || !Number.isSafeInteger(v.request.feeCapMojos))return null;
     return {generation,publication,publicationDigest:v.requestDigest,proposal:v.proposalId,feeCapMojos:v.request.feeCapMojos};
   }
-  readonly linkedPackage=new URLSearchParams(location.search).get('review');
+  linkedPackage=new URLSearchParams(location.search).get('review');
   readonly showBatches=signal(false);
   readonly communityEnabled=inject(DESK_COMMUNITY_ENABLED);
   readonly propertiesDesk = input(false);
+  private loginId=0;
+  private previousHolder?:boolean;
+  private previousProperties?:boolean;
   ngOnChanges() {
+    if(this.previousHolder!==undefined && this.previousHolder!==this.holderDesk()){
+      if(this.previousProperties || this.propertiesDesk())this.clearAuth();
+      this.linkedPackage=new URLSearchParams(location.search).get('review');
+      // The caller checks session object identity again after each async operation.
+      // Keep the verified seat but invalidate unfinished actions from the old view.
+      ++this.epoch;this.clearOpening();this.chosen.set(null);this.rows.set([]);this.showBatches.set(false);
+      if(this.session){
+        if(this.session.expires<=now()){this.expire();return;}
+        const stale=this.session;this.session={...stale};
+        stale.token='';stale.expires=0;
+      }
+    }
+    this.previousHolder=this.holderDesk();this.previousProperties=this.propertiesDesk();
     this.error.set('');
     this.notice.set('');
     if (this.seat() && !this.holderDesk() && !this.propertiesDesk()) void this.refresh();
@@ -168,7 +185,58 @@ export class ConfirmedAdmin {
   batchJwt(){return this.selected(this.session).token;}
   readonly billLabel=governedBillLabel;
   private http=inject(HttpClient);private session?:Auth;private epoch=0;
-  constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.logout());}
+  readonly activity=new DeskActivity(inject(NgZone),inject(DestroyRef),()=>this.expire(),()=>this.renew());
+  readonly trust=signal(this.native.deskPairing?.trusted() || this.remote.deskPairing?.trusted() || false);
+  readonly storageWarning=signal(false);
+  constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.clearAuth());}
+  savedWallet(){
+    const sage=this.native.deskPairing?.saved(),base=this.remote.deskPairing?.saved();
+    return sage&&base?'Sage and Base':sage?'Sage':base?'Base WalletConnect':'';
+  }
+  private remember(connection:NativeFounderWallet|MainnetBaseWalletConnect){
+    this.storageWarning.set(!connection.rememberDesk(this.trust()));
+  }
+  expire(){
+    this.clearAuth();
+    this.error.set('Your sign-in ended. Sign in again to check the saved review before signing anything else.');
+  }
+  async renew(){
+    const s=this.session;
+    if(!s || this.propertiesDesk() || !this.activity.begin())return;
+    const prior=s.token,expires=s.expires,scope=this.config()?.generation,login=this.loginId;
+    // Only a verified token may replace this one, even if a view switch,
+    // account change, logout or expiry races the two server reads.
+    const current=()=>this.loginId===login && this.session?.token===prior && this.session.expires===expires &&
+      this.session.slot===s.slot && this.session.wallet===s.wallet && this.session.key===s.key;
+    const valid=()=>{
+      check(current() && now()<expires && scope && this.config()?.generation===scope && this.config()?.daily[s.slot]===s.key);
+      if(s.remote)this.remote.assertAccount(s.wallet);
+      if(!s.wallet.startsWith('chia_bls:'))check(this.evm.address()?.toLowerCase()===s.wallet);
+      else this.native.assertDeskWallet(s.wallet);
+    };
+    try{
+      valid();
+      const a=await this.request('POST','/admin/auth/refresh',null,s);
+      valid();
+      check(a?.authority_slot===s.slot && a.compressed_pubkey===s.key && typeof a.jwt==='string' &&
+        a.jwt.length>0 && a.jwt!==prior && Number.isSafeInteger(a.expires_at) &&
+        a.expires_at>expires && a.expires_at<=now()+43200);
+      const next={...s,token:a.jwt,expires:a.expires_at};
+      const verified=await this.request('GET','/admin/auth/session',null,next);
+      valid();
+      check(verified?.active===true && verified.owner===s.wallet && verified.authority_slot===s.slot);
+      const session=this.session!;
+      session.token=next.token;
+      session.expires=this.activity.updated(next.expires);
+      this.activity.renewing.set(false);
+    }catch(e:any){
+      if(!current())return;
+      this.activity.renewing.set(false);
+      if(expires>now() && (e?.status===0||e?.status===429||e?.status>=500||e?.name==='TimeoutError')){
+        this.activity.unavailable.set(true);
+      }else this.expire();
+    }
+  }
   private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
     const headers=s?new HttpHeaders({Authorization:'Bearer '+s.token}):undefined;
     const scopedPath=this.valuation ? environment.faucetApi+'/valuation'+path : environment.faucetApi+path;
@@ -179,19 +247,24 @@ export class ConfirmedAdmin {
     check(s&&this.session===s&&s.expires>now()&&this.config());return s!;
   }
   private async run(f:()=>Promise<void>){
-    if(this.busy())return; const ticket=this.epoch;
+    if(this.busy())return; const ticket=this.epoch,credential=this.session?.token;
     this.busy.set(true);this.error.set('');this.notice.set('');
     try{await f();}catch(e:any){if(ticket===this.epoch){
-      if(e?.status===401 || (this.session && this.session.expires<=now()))this.logout();
+      if((e?.status===401 && credential===this.session?.token) || (this.session && this.session.expires<=now()))this.clearAuth();
       this.error.set(this.propertiesDesk() ? 'Could not sign in to Properties. Try again with your enrolled administrator wallet.' : e?.status===401?'Your session expired. Sign in to check your saved approvals.': e?.status===503?
       'Confirmed mainnet records are unavailable. No approval was recorded.':e?.status===403?'This wallet is not assigned to the review.':
       e instanceof Error && !('status' in e)?e.message:'The desk could not confirm the result. Check saved approvals before trying again.');}}
-    finally{this.busy.set(false);}
+    finally{
+      this.busy.set(false);
+      if(ticket!==this.epoch && this.session && !this.holderDesk() && !this.propertiesDesk())void this.refresh();
+    }
   }
-  async login(browser?:BrowserWallet|'walletconnect'){await this.run(async()=>{
+  async login(browser?:BrowserWallet|'walletconnect'){
+    if(this.session)return;
+    await this.run(async()=>{
     const p=this.config(),epoch=this.epoch;check(p);const remote=browser==='walletconnect';if(browser && !remote)check(this.wallets().includes(browser));
     if(!remote)this.remote.reset();if(browser)this.native.reset();
-    const wallet=remote?(await this.evm.connectMainnetPairedProvider(await this.remote.connect())).toLowerCase():browser?(await this.evm.connectInjected(browser.provider)).toLowerCase():await this.native.connect('sage','',true);
+    const wallet=remote?(await this.evm.connectMainnetPairedProvider(await this.remote.connect(!this.propertiesDesk()))).toLowerCase():browser?(await this.evm.connectInjected(browser.provider)).toLowerCase():await this.native.connect('sage','',true,!this.propertiesDesk());
     const slot=p!.daily.findIndex(k=>k.length===98?'chia_bls:'+k===wallet:computeAddress(k).toLowerCase()===wallet);
     check(slot>=0&&epoch===this.epoch);const auth_type=browser?'evm':'chia_bls';
     const c=await this.request('POST','/admin/auth/challenge',{owner:wallet,auth_type});check(epoch===this.epoch && mainnetDigest(c.nonce) && c.expires_at>now() && c.expires_at<=now()+610);
@@ -209,7 +282,14 @@ export class ConfirmedAdmin {
     const a=await this.request('POST','/admin/auth/login',{owner:wallet,auth_type,nonce:c.nonce,signature});
     check(epoch===this.epoch&&a.owner===wallet && a.authority_slot===slot && a.compressed_pubkey===p!.daily[slot] && typeof a.jwt==='string' && a.jwt.length>0 &&
       Number.isSafeInteger(a.expires_at)&&a.expires_at>now()&&a.expires_at<=now()+43200);
-    this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at,remote};this.seat.set(slot+1);if(!this.holderDesk() && !this.propertiesDesk())await this.refreshRows(this.session);
+    if(!this.propertiesDesk()){
+      if(remote){this.remote.assertAccount(wallet);this.remember(this.remote);}
+      else if(!browser){this.native.assertDeskWallet(wallet);this.remember(this.native);}
+    }
+    this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at,remote};this.seat.set(slot+1);
+    ++this.loginId;
+    if(!this.propertiesDesk())this.activity.start(a.expires_at);
+    if(!this.holderDesk() && !this.propertiesDesk())await this.refreshRows(this.session);
   });}
   private async refreshRows(s:Auth){
     this.selected(s);
@@ -231,6 +311,17 @@ export class ConfirmedAdmin {
     const selected=reviews.find(r=>r.packageId===previous);
     if(this.valuation && selected)await this.selectReview(selected);
     else{this.clearOpening();this.chosen.set(null);}
+  }
+  openCommittee(event:MouseEvent,r:GenerationConsentReview){
+    if(event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+    event.preventDefault();
+    if(!this.session || this.session.expires<=now()){this.expire();return;}
+    if(this.busy()||this.chosen()!==r||!mainnetDigest(r.packageId))return;
+    const same=this.linkedPackage===r.packageId && new URLSearchParams(location.search).get('review')===r.packageId;
+    // Preserve a holder's ballot link only for that exact publication.
+    const target=same?location.pathname+location.search+'#committee':this.reviewLink(r).replace('#approvals','#committee');
+    history.pushState(history.state,'',target);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
   }
   reviewLink(r:GenerationConsentReview){return location.pathname+'?review='+encodeURIComponent(r.packageId)+'#approvals';}
   handoffText(handoff:NonNullable<MainnetOpeningStatus['sponsorHandoff']>){return JSON.stringify(handoff,null,2);}
@@ -291,10 +382,10 @@ export class ConfirmedAdmin {
   async repairPair(){await this.run(async()=>{
     const s=this.selected(this.session);if(!s.remote)throw new Error('Sign in with your enrolled wallet.');
     this.remote.reset();
-    const address=await this.evm.connectMainnetPairedProvider(await this.remote.connect());
+    const address=await this.evm.connectMainnetPairedProvider(await this.remote.connect(true));
     this.selected(s);
     if(address.toLowerCase()!==s.wallet){this.remote.reset();throw new Error('This is a different Base account. Pair the account enrolled for this seat.');}
-    this.remote.assertAccount(s.wallet);this.notice.set('Your Base wallet is connected. Reopen your saved review when ready.');
+    this.remote.assertAccount(s.wallet);this.remember(this.remote);this.notice.set('Your Base wallet is connected. Reopen your saved review when ready.');
   });}
   async refresh(){await this.run(()=>this.refreshRows(this.selected(this.session)));}
   label(r:GenerationConsentReview){return this.valuation?'1212 Sunnymeade valuation':r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
@@ -321,5 +412,15 @@ export class ConfirmedAdmin {
     this.rows.set(this.rows().map(x=>x.packageId===saved.packageId?saved:x));this.notice.set('Your approval was recorded. This receipt does not confirm an on-chain transaction.');
     await this.selectReview(saved);
   });}
-  logout(){this.clearOpening();this.showBatches.set(false);this.epoch++;this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');this.native.reset();this.remote.reset();}
+  private clearAuth(){
+    ++this.loginId;this.activity.stop();this.clearOpening();this.showBatches.set(false);this.epoch++;
+    if(this.session){this.session.token='';this.session.expires=0;}
+    this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');
+    this.storageWarning.set(false);
+  }
+  logout(){
+    this.clearAuth();this.error.set('');this.trust.set(false);
+    this.native.deskPairing.clear();this.remote.deskPairing.clear();
+    this.native.reset();this.remote.reset();this.evm.forgetAdminProvider?.();
+  }
 }

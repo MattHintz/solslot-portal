@@ -1,6 +1,16 @@
 :root { color-scheme: dark; background: #081510; color: #eff7f2; font: 1rem/1.5 system-ui,sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; }
+solslot-founders .desk-pairing { margin-block: 1rem; padding: .85rem 1rem; background: #10281e; border: 1px solid #37584a; border-radius: .8rem; }
+solslot-founders .desk-pairing label { display: flex; gap: .65rem; align-items: flex-start; margin: 0 0 .4rem; cursor: pointer; }
+solslot-founders .desk-pairing input[type=checkbox] { appearance: auto; flex: 0 0 auto; min-height: 0; width: 1.15rem; height: 1.15rem; padding: 0; margin: .16rem 0 0; accent-color: #88e1b1; }
+solslot-founders .desk-pairing small { display: block; color: #c0d9cd; line-height: 1.45; }
+solslot-founders .desk-pairing button { margin: .55rem .3rem 0 0; }
+solslot-founders .desk-saved {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.2rem .75rem; padding-bottom:.65rem; margin-bottom:.8rem; border-bottom:1px solid #37584a; }
+solslot-founders .desk-saved strong {color:#abf3cf;}
+solslot-founders .desk-saved button {margin:0; padding: .45rem .1rem; color:#d0e4db; border:0; text-decoration:underline; text-underline-offset:.23rem; background:transparent; font-size:.9rem;}
+solslot-founders .desk-help {margin-block: .25rem;}
+solslot-founders .desk-hint {color:#c0d9cd; font-size:.9rem; margin: .9rem 0 .3rem;}
 h1,h2,p { overflow-wrap: anywhere; }
 label { display: grid; gap: .35rem; margin-block: .8rem; }
 input,button { font: inherit; max-width: 100%; }
