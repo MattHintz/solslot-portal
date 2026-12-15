@@ -16,6 +16,24 @@
   <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
   @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div><p>For a hardware wallet, pair a compatible companion app on Base or select its browser extension. Review the message before signing. Decline if the device requests blind signing.</p>
 } @else {
+  @if(!propertiesDesk()){
+<details class="sgt-agenda">
+  <summary>SGT voting schedule <span>Proposed order</span></summary>
+  <div>
+    <p>One proposal at a time. Each vote runs for at least 72 hours. Only a confirmed opening sets a deadline.</p>
+    <ol>
+      <li><span>Days 1–3</span><strong>Raise the valuation limit</strong><small>Allow up to 30 days for each collection.</small></li>
+      <li><span>Days 4–6</span><strong>Set Sunnymeade’s valuation</strong><small>Vote on the amount, ceiling and effective dates.</small></li>
+      <li><span>Days 7–9</span><strong>Issue 100 SmartDeeds</strong><small>Review one edition in a single vote.</small></li>
+      <li><span>Days 10–12</span><strong>USDC on Base</strong><small>First proposed payment route for SOLS.</small></li>
+      <li><span>Days 13–15</span><strong>USDC on Ethereum</strong><small>Review the separate Ethereum asset.</small></li>
+      <li><span>Days 16–18</span><strong>USDT on Ethereum</strong><small>Review the third payment route.</small></li>
+      <li><span>Days 19–21</span><strong>SGT reserve grant</strong><small>Consider a 10,000 SGT allocation. Voting weight starts at a new snapshot after delivery.</small></li>
+    </ol>
+    <p>Day 1 starts with the first confirmed vote. Timing assumes each vote passes with no gaps. Confirmations and reviews can add time. Checkout needs separate approval.</p>
+  </div>
+</details>
+  }
   @if(holderDesk()){
     <button type="button" (click)="logout()">Sign out of holder review</button>
     @if(holderScope();as scope){
