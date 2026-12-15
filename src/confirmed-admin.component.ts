@@ -1,3 +1,4 @@
+import {Command,Receipt,Source,PublicationSeat,verifyPublication,sameSource,openBefore} from './sunnymeade-publication';
 import {SunnymeadeReadiness} from './sunnymeade-readiness.component';
 import {generation as sunnymeadeGeneration} from './mainnet-edition-check';
 import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
@@ -105,6 +106,65 @@ export class ConfirmedAdmin {
     check(this.readinessSessionEnd());
     return result;
   };
+  // No activation by URL, loaded worksheet, response or wallet.
+  readonly editionPin=(pins as {sunnymeadePublication?:Source}).sunnymeadePublication;
+  readonly publicationSeat=():PublicationSeat|null=>{
+    const source=this.editionPin,slot=this.session?.slot;
+    if(!source || !sameSource(source,source) || !this.readinessSessionEnd() || (slot!==0&&slot!==1))return null;
+    return {source,slot,invoke:this.publicationAction};
+  };
+  readonly publicationAction=async(cmd:Command):Promise<Receipt>=>{
+    const s=this.selected(this.session), pins=this.config()!, seat=this.publicationSeat();
+    const usable=()=>{
+      this.selected(s);
+      check(seat && this.readinessSessionEnd() && this.config()?.generation===pins.generation &&
+        now()<openBefore && sameSource(seat.source,cmd.source) && cmd.current());
+    };
+    usable();
+    check(!this.busy());this.busy.set(true);
+    const path='/admin/generation/sunnymeade/publication';
+    const read=async(method:'GET'|'POST',suffix='',body:unknown=null)=>{
+      usable();
+      const result=await this.request(method,path+suffix,body,s);
+      usable();
+      const receipt=verifyPublication(result,pins,cmd.source,now());
+      if(cmd.prior)check(receipt.packageId===cmd.prior.packageId && cmd.prior.seats.every(slot=>receipt.seats.includes(slot)));
+      return receipt;
+    };
+    try{
+      if(cmd.action==='prepare'){
+        const {sourceSha256,billHash,editionHash}=cmd.source;
+        return await read('POST','/prepare',{sourceSha256,billHash,editionHash});
+      }
+      const fresh=await read('GET');
+      if(cmd.action==='read')return fresh;
+      check(cmd.action==='sign' && cmd.prior && fresh.packageId===cmd.prior.packageId &&
+        canonicalConsent(fresh.publication)===canonicalConsent(cmd.prior!.publication));
+      if(fresh.seats.includes(s.slot))return fresh;
+      const r=fresh.publication,c=r.challenges[s.slot];
+      const live=()=>{usable();check(s.key===c.publicKey && s.slot===c.slot && now()>=fresh.checkedAt &&
+        now()-fresh.checkedAt<=30 && now()<r.expiresAt);};
+      live();
+      let signature:string;
+      if(s.wallet.startsWith('chia_bls:')){
+        await initializeVerifiedChiaRuntime();live();
+        const spend=verifyIdentitySpend(c as unknown as NativeIdentityChallenge,r.identityCoins[s.slot],
+          r.authorityPuzzleHash,r.authorityDelegatedHash,verifiedChiaRuntime());
+        live();signature=await this.native.signIdentitySpend(s.wallet,spend);
+      }else{
+        check(c.typedData && this.evm.address()?.toLowerCase()===s.wallet && computeAddress(c.publicKey).toLowerCase()===s.wallet);
+        if(s.remote)this.remote.assertAccount(s.wallet);
+        live();signature=await this.evm.signAuthorityV3ChiaAction(c.typedData,{coinId:c.coinId,
+          delegatedPuzzleHash:c.delegatedPuzzleHash,compressedPubkey:c.publicKey});
+        check(this.evm.address()?.toLowerCase()===s.wallet);
+        if(s.remote)this.remote.assertAccount(s.wallet);
+      }
+      live();
+      const saved=await read('POST','/sign',{packageId:fresh.packageId,signature});
+      check(saved.seats.includes(s.slot) && fresh.seats.every(slot=>saved.seats.includes(slot)));
+      return saved;
+    }finally{if(this.session===s)this.busy.set(false);}
+  };
   batchJwt(){return this.selected(this.session).token;}
   readonly billLabel=governedBillLabel;
   private http=inject(HttpClient);private session?:Auth;private epoch=0;
@@ -112,7 +172,7 @@ export class ConfirmedAdmin {
   private async request(method:'GET'|'POST',path:string,body:unknown=null,s?:Auth){
     const headers=s?new HttpHeaders({Authorization:'Bearer '+s.token}):undefined;
     const scopedPath=this.valuation ? environment.faucetApi+'/valuation'+path : environment.faucetApi+path;
-    const deadline=path.endsWith('/collection-valuation/prepare') || path==='/admin/generation/sunnymeade/readiness' ? 70_000 : 25_000;
+    const deadline=path.endsWith('/collection-valuation/prepare') || path.startsWith('/admin/generation/sunnymeade/') ? 70_000 : 25_000;
     return await firstValueFrom(this.http.request<any>(method,scopedPath,{body,headers}).pipe(timeout(deadline)));
   }
   private selected(s?:Auth){

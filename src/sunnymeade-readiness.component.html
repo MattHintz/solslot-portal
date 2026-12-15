@@ -1,6 +1,6 @@
 <section aria-label="Sunnymeade issuance dashboard">
   <header>
-    <div><small>1212 Sunnymeade · Read only</small><h2>100 SmartDeeds in one edition</h2></div>
+    <div><small>1212 Sunnymeade · Mainnet status</small><h2>100 SmartDeeds in one edition</h2></div>
     @if(sessionEnd()>clock()){
       <button type="button" (click)="refresh()" [disabled]="busy()">{{busy()?'Checking…':'Check Mainnet'}}</button>
     }
@@ -8,12 +8,20 @@
   @if(sessionEnd()<=clock()){
     <p role="status">Session ended. Sign in again to review the edition.</p>
   } @else {
-    <p>One issuance vote can cover all 100 rows. This review cannot approve, issue or open checkout.</p>
+    <p>One issuance vote can cover all 100 rows. Checking Mainnet sends no transaction. Issuance and opening checkout are separate actions.</p>
     @if(error()){<p role="alert">{{error()}}</p>}
     @if(current();as s){
       <small>Checked {{central(s.checkedAt)}} · Statutes revision {{s.statutesRevision}}</small>
       <div class="stats"><div>Valuation<strong>{{s.valuationApplied?'Applied':'Awaiting application'}}</strong></div>
         <div>Issued<strong>{{s.issuedCount}} / 100</strong></div></div>
+      <div class="review" role="region" aria-label="Next Sunnymeade action">
+        <small>Next step</small>
+        <p>{{nextAction()}}</p>
+        @if(!s.issuedCount && s.vote?.kind!=='ISSUANCE' && clock()<openBefore){
+          <strong>Confirm the issuance vote opening before {{central(openBefore)}}</strong>
+          <p>{{remaining(openBefore-clock())}} to open. The full vote takes at least 72 hours.</p>
+        }
+      </div>
       @if(s.vote;as v){
         <h3>{{v.kind==='ISSUANCE'?'Issuance':v.kind==='VALUATION'?'Valuation':v.kind==='ROUTE'?'Route':'Other'}} vote</h3>
         <p>{{v.yesWeight|number}} SGT in support · {{v.requiredVotes|number}} required · {{v.eligibleSupply|number}} eligible</p>
@@ -42,12 +50,13 @@
           </details>
         </aside>
       }
-      @if(!s.issuance && s.vote?.kind==='ISSUANCE'){
+      @if(!s.issuance && !s.issuedCount && s.vote?.kind==='ISSUANCE'){
         <p class="pending">This ballot snapshot omits the issuance dossier. Verify the retained edition separately.</p>
-      }@else if(!s.issuance){<p class="pending">Server issuance dossier pending. Local files cannot replace it.</p>}
+      }@else if(!s.issuance && eligible()){<p role="status">Your worksheet matches the approved edition. Review both administrator seats below.</p>
+      }@else if(!s.issuance && !s.issuedCount){<p class="pending">Server issuance dossier pending. Local files cannot replace it.</p>}
       <details>
         <summary>Payment routes and dependencies</summary>
-        <p>Each wrapped asset needs its own vote and application. Confirm each successor and refresh its route records before the next ballot.</p>
+        <p>For SOLS orders, each wrapped asset needs a separate vote and application. These votes do not issue SmartDeeds. Direct Chia sales have separate payment controls.</p>
         @for(r of s.routes;track r.assetId){
           <div class="line">{{r.label}} <strong>{{r.active?'Route active':'Route pending'}}</strong></div>
           <code>{{r.assetId}}</code>
@@ -58,7 +67,7 @@
       @if(snapshot()){<p class="pending" role="status">Snapshot expired. Refresh to check votes and routes.</p>}
       <p>Server issuance dossier unverified. Check Mainnet for current dependencies.</p>
     }
-    @if(!current()?.issuedCount){
+    @if(!current()?.issuedCount && current()?.vote?.kind!=='ISSUANCE'){
       <details><summary>First valuation window · Central time</summary>
         @if(clock()<openBefore){
           <p>For the 72-hour issuance vote to fit, its opening must confirm before {{central(openBefore)}}.</p>
@@ -78,7 +87,34 @@
       </label>
       @if(local()){<button type="button" (click)="clearFile()">Clear local file</button>}
     </div>
-    <small>Files stay in this browser. No wallet access or upload.</small>
+    <small>The file stays on this device. Checking it never prompts your wallet.</small>
+    @if(eligible();as seat){
+      <aside class="review" aria-label="Approve publication of the Sunnymeade issuance vote">
+        <h3>Publish one vote for 100 deeds</h3>
+        <p>100 rows match the approved source. Each seat approves the proposal once. This signature does not issue deeds, transfer funds or cast a holder vote.</p>
+        <p>The owner and co-administrator must both approve. Opening requires sponsorship of at least 10,000 eligible SGT. Holders then vote for at least 72 hours. Confirm opening before {{central(openBefore)}}.</p>
+        <dl><dt>Approved terms</dt><dd>{{seat.source.termsDigest}}</dd>
+          <dt>Source SHA-256</dt><dd>{{seat.source.sourceSha256}}</dd>
+          <dt>Edition</dt><dd>{{seat.source.editionHash}}</dd>
+          <dt>Issuance bill</dt><dd>{{seat.source.billHash}}</dd></dl>
+        @if(saved();as r){
+          <dl><dt>Proposal</dt><dd>{{r.publication.proposalId}}</dd><dt>Saved package</dt><dd>{{r.packageId}}</dd></dl>
+          <div class="stats"><div>Owner<strong>{{r.seats.includes(0)?'Recorded':'Pending'}}</strong></div>
+            <div>Co-administrator<strong>{{r.seats.includes(1)?'Recorded':'Pending'}}</strong></div></div>
+          @if(r.seats.length===2){<p role="status">Both publication approvals recorded. Verify sponsorship and confirm the opening on Chia.</p>}
+          @else if(!r.seats.includes(seat.slot) && !unavailable()){
+            <button type="button" [disabled]="pending()||busy()" (click)="reviewPublication('sign')">Review publication in my wallet</button>
+          }
+        }@else{
+          <button type="button" [disabled]="pending()||busy()" (click)="reviewPublication('prepare')">Prepare the 100-deed proposal</button>
+        }
+        <button type="button" [disabled]="pending()||busy()" (click)="reviewPublication('read')">Reload saved approvals</button>
+        @if(pending()){<p role="status">Checking the 100 funding inputs and the current administrator seats…</p>}
+        @if(warning()){<p role="alert">{{warning()}}</p>}
+      </aside>
+    } @else if(publication()() && local()?.hashes && current()?.valuationApplied && !current()?.vote && !current()?.issuedCount){
+      <p class="pending">Publication unavailable. Check the approved source, time window and live authority.</p>
+    }
     @if(fileError()){<p role="alert">{{fileError()}}</p>}
     @if(readingFile()){<p role="status">Checking local rows…</p>}
     @else{
