@@ -1,0 +1,42 @@
+{
+  "action": "ACT-SIMULATOR-VOTE",
+  "wallet": "Simulated fee wallet",
+  "publicKey": "0xb41df5f89739edb23f21eff3c249387e8a612320ffb12a3443c6c0b2a2b04d406bd9515d8cef2b6a91cb69fc91ea34db",
+  "network": "mainnet",
+  "holderPackage": "0x19cbc08c22b6461104440dad03d45884e5df7dc7febba34d829b96b7df04544d",
+  "grant": {
+    "transition": "0x4a29059c5a2cfc510dc5037c269e3763d0a248541c5626f2795dac1245eb57ae",
+    "governanceCoin": "0x35bba6f4e332e3ffb9ade05ac494f89540a375664d3dc12027571a470563bc3c",
+    "sgtCoin": "0x64ed634354742949a196daea30ac78eddf8ab41e267ddb0116f93a5379f312c0",
+    "proposalId": "0x8b297668ca5eba5928d9e3b08ff6455fd6c7df5fb32ff2208cb03ff7a64a1500",
+    "billHash": "0xc4f5b969b30b53a0ad1776bec043c544e94277f9e143554bdd486aeec206cd73",
+    "weight": 10000,
+    "changeMojos": 83120000000,
+    "sourceCoin": "0xd634091eaba3801898f9efd258b51b54005fbe9876886c6ede38c012847b8ea5",
+    "sourceAmountMojos": 90000000000,
+    "feeMojos": 6880000000,
+    "maxCost": 1370000000,
+    "changeAddress": "xch1rj0mjr83lke2jsq04e095wack8scmv2znxeuqeqpxthdlqpx5zpslhh0d0",
+    "expiresAt": 1796866546,
+    "nextGovernance": "0x2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+    "voteBundle": "0x0505050505050505050505050505050505050505050505050505050505050505",
+    "inputs": [
+      "0x35bba6f4e332e3ffb9ade05ac494f89540a375664d3dc12027571a470563bc3c",
+      "0x64ed634354742949a196daea30ac78eddf8ab41e267ddb0116f93a5379f312c0",
+      "0xd634091eaba3801898f9efd258b51b54005fbe9876886c6ede38c012847b8ea5",
+      "0xcd1193ea6f76549006239f9f5d6ea593ebb9f1e43ea90d1999f2243055026499",
+      "0x7a84ec3a05503c2392fd69a8c323d37445e27e9e1d7a5104bae3e8bf028cf972"
+    ]
+  },
+  "coinSpends": [
+    {
+      "coin": {
+        "parent_coin_info": "0x7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b",
+        "puzzle_hash": "0x1c9fb90cf1fdb2a9400fae5e5a3bb8b1e18db14299b3c0640132eedf8026a083",
+        "amount": 90000000000
+      },
+      "puzzle_reveal": "0xff02ffff01ff02ffff01ff02ffff03ff0bffff01ff02ffff03ffff09ff05ffff1dff0bffff1effff0bff0bffff02ff06ffff04ff02ffff04ff17ff8080808080808080ffff01ff02ff17ff2f80ffff01ff088080ff0180ffff01ff04ffff04ff04ffff04ff05ffff04ffff02ff06ffff04ff02ffff04ff17ff80808080ff80808080ffff02ff17ff2f808080ff0180ffff04ffff01ff32ff02ffff03ffff07ff0580ffff01ff0bffff0102ffff02ff06ffff04ff02ffff04ff09ff80808080ffff02ff06ffff04ff02ffff04ff0dff8080808080ffff01ff0bffff0101ff058080ff0180ff018080ffff04ffff01b0b41df5f89739edb23f21eff3c249387e8a612320ffb12a3443c6c0b2a2b04d406bd9515d8cef2b6a91cb69fc91ea34dbff018080",
+      "solution": "0xff80ffff01ffff33ffa01c9fb90cf1fdb2a9400fae5e5a3bb8b1e18db14299b3c0640132eedf8026a083ff85135a568c0080ffff34ff85019a14780080ffff3dffa0ede677329bacee5dd34f84ff43d77fa2c6c87885d81fcee84d2e003cf28cf00780ffff40ffa035bba6f4e332e3ffb9ade05ac494f89540a375664d3dc12027571a470563bc3c80ffff55ff846b1a01f28080ff8080"
+    }
+  ]
+}
