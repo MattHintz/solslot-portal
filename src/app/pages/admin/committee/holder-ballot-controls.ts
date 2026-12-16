@@ -31,11 +31,12 @@ export class HolderAuthorizationRow{
 }
 
 @Component({selector:'solslot-holder-vote-tally',standalone:true,imports:[DecimalPipe],changeDetection:ChangeDetectionStrategy.OnPush,
-  template:`<h3>{{yesWeight() | number}} of {{requiredVotes() | number}} SGT required</h3>
+  template:`<h3>{{yesWeight()>=requiredVotes()?'Quorum reached':'Quorum pending'}}</h3>
+    <p><strong>{{yesWeight() | number}} SGT yes</strong> · {{requiredVotes() | number}} required</p>
     <ng-content/>
-    <progress [value]="yesWeight()" [max]="eligibleSupply()" aria-label="Confirmed yes votes"></progress>
-    <p>Opening eligible supply: {{eligibleSupply() | number}} SGT. This denominator stays fixed for this proposal.</p>`,
-  styles:[':host{display:block}progress{width:100%;height:12px;accent-color:#83e4b0}']})
+    <progress [value]="yesWeight()" [max]="requiredVotes()" aria-label="Confirmed yes votes"></progress>
+    <p>{{eligibleSupply() | number}} SGT eligible at opening.</p>`,
+  styles:[':host{display:block}progress{width:100%;height:12px;accent-color:currentColor}']})
 export class HolderVoteTally{
   readonly yesWeight=input.required<number>();readonly requiredVotes=input.required<number>();readonly eligibleSupply=input.required<number>();
 }

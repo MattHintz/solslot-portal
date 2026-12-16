@@ -87,7 +87,7 @@
     }
     <button type="button" (click)="logout()">Sign out of holder review</button>
     @if(holderScope();as scope){
-      <solslot-mainnet-holder-desk (expiredLogin)="expire()" [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
+      <solslot-mainnet-holder-desk [committee]="true" (expiredLogin)="expire()" [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
     }@else{<p>Open the holder link from the saved Sunnymeade publication to review the exact proposal.</p>}
   } @else if(propertiesDesk()){
     <div class="wallet-actions"><span>Administrator {{seat()}}</span><button type="button" (click)="logout()">Sign out</button></div>

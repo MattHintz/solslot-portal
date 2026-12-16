@@ -2,6 +2,32 @@
 <header><p class="eyebrow">{{catalog()?.kind==='CAST_VOTE'?'Holder voting':catalog()?.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'SGT participation'}}</p>
   <h2 id="holder-title" tabindex="-1">{{catalog()?.kind==='CAST_VOTE'?'Vote with your SGT':catalog()?.kind==='OPEN_PROPOSAL'?'Help open this proposal':'Your SGT votes'}}</h2>
   <p>All eligible SGT holders can participate once voting opens. The opening snapshot sets voting power. Opening support can be requested as a group. During voting, this desk shows your own eligible SGT.</p></header>
+@if(committee()){
+  <section class="your-action" aria-label="Confirmed Chia votes" aria-live="polite">
+    <div>
+      @if(currentSummary();as tally){
+        @let t=tally.status;
+        @if(t.yesWeight!==null && t.requiredVotes!==null && t.eligibleSupply!==null){
+          <solslot-holder-vote-tally [yesWeight]="t.yesWeight" [requiredVotes]="t.requiredVotes" [eligibleSupply]="t.eligibleSupply"/>
+          @if(t.stage==='CONFIRMING_OPENING'){<p>The vote is opening. Check again once the voting clock is confirmed.</p>}
+          @else if(t.stage==='CLOSED'){<p>Voting closed.</p>}
+          @else if(t.votingClosesAt && t.votingClosesAt>clock()){<p>Voting stays open until {{central(t.votingClosesAt)}}.</p>}
+          @else{<p>Voting ended. Final results are pending.</p>}
+          @if(tally.counted;as vote){
+            <p><strong>Your {{vote.weight|number}} SGT yes vote counted.</strong> Confirmed in Chia block {{vote.block|number}}.</p>
+          }
+         }@else if(t.stage==='VOTING'){
+          <p>Voting is open. The current tally is available to the publication administrators.</p>
+          @if(t.votingClosesAt){<p>Voting closes {{central(t.votingClosesAt)}}.</p>}
+        }@else{<p>No active vote for this proposal.</p>}
+        <small>Checked {{central(t.checkedAt)}}</small>
+      }@else if(busy()){<p>Checking Chia Mainnet…</p>}
+      @else{<p>Refresh to verify the vote before continuing.</p>}
+    </div>
+    <button type="button" [disabled]="busy() || session().expires<=clock()" (click)="refresh()">Refresh vote status</button>
+  </section>
+}
+@if(!summary()?.counted && (!committee() || currentSummary() || sponsor.status())){
 <button type="button" [disabled]="busy() || session().expires<=clock()" (click)="load()">{{review()?'Start a fresh holdings check':catalog()?'Refresh eligible SGT':'Check eligible SGT'}}</button>
 @if(session().expires<=clock()){<p role="status">This session ended. Sign in again to continue.</p>}
 @if(catalog();as c){
@@ -17,7 +43,7 @@
     [opening]="c.kind==='OPEN_PROPOSAL'" [coinIds]="coins()" [available]="!busy() && currentCatalog()" (changed)="toggle($event.id,$event.checked)"/>
   <p>Selected proposal · 1212 Sunnymeade valuation and reserve cap</p>
   @if(c.votingClosesAt!==null){<p>Voting closes {{central(c.votingClosesAt)}}.</p>}
-  <p>Maximum transaction fee {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
+  <p>Holder authorization fee ceiling {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
   <button class="primary" type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">{{c.kind==='OPEN_PROPOSAL'?'Review sponsorship':'Review yes vote'}}</button>
   </div>
 }
@@ -30,7 +56,7 @@
       <strong>{{r.signatures.length}} of {{r.holders.length}} authorizations recorded</strong>
       @if(expired(r)){<p>This signing window ended. Refresh eligible SGT to check the current proposal.</p>}
       @else if(r.stage==='READY' && r.kind==='OPEN_PROPOSAL'){<p role="status"><strong>Sponsorship recorded.</strong> No further holder signature is needed for this review. Opening the vote on Chia is a separate step.</p>}
-      @else if(r.stage==='READY'){<p>Ready for operator review. Confirm the transaction on Chia to verify the tally.</p>}
+      @else if(r.stage==='READY'){<p>SGT signature saved. Your vote counts when Chia confirms it.</p>}
       @else if(pending(r)>0){
         <p>{{pending(r)}} left for this wallet. Sign by {{central(r.expiresAt)}}.</p>
       }@else{<p>No signature needed from this wallet. Share the review link with the remaining holders.</p>}
@@ -47,7 +73,7 @@
   <p>{{r.requiredVotes|number}} required of {{r.eligibleSupply|number}} eligible SGT.
     {{r.votingClosesAt?'The original voting deadline remains fixed.':'The 72-hour voting window begins at confirmed opening.'}}</p>
   <p class="deadline">{{expired(r)?'Signing window ended':'Sign by'}} {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
-  <p>Reviewed fee ceiling {{r.feeCapMojos}} mojos.</p>
+  <p>Holder authorization fee ceiling {{r.feeCapMojos}} mojos.</p>
   @if(session().remote && remote.authorizing()){
     <section class="pair-box" aria-label="WalletConnect network access">
       <p role="status">Allow Base and Ethereum Mainnet for the same account in your wallet. This step only connects the networks.</p>
@@ -68,7 +94,7 @@
       @else if(session().remote){
         @switch(remote.holderAccess(session().wallet)){
           @case('ready'){
-            <p>WalletConnect · Ethereum Mainnet · Same account as your Desk sign-in</p>
+            <p>WalletConnect · Ethereum Mainnet · Use your signed-in account in Tangem or another connected wallet</p>
             <button class="primary" type="button" [disabled]="busy()" (click)="sign(i,'walletconnect')">Review SGT lock in WalletConnect</button>
           }
           @case('permission'){
@@ -92,12 +118,48 @@
     </solslot-holder-authorization-row>
   }
   @if(r.kind!=='OPEN_PROPOSAL' && r.stage==='READY' && !expired(r)){<p role="status">All selected holders have authorized this package. The operator can use the recorded package for the fee review and on-chain submission.</p>}
+  @if(canPrice(r) || sponsor.status()){
+    <section class="select-holdings" aria-label="Chia network fee">
+      <h3>Network fee</h3>
+      @if(hasLocalResult(r)){
+        <p role="status">Fee signed. Save the private receipt now, before leaving this tab. Share it only with the authorized operator for separate submission.</p>
+        <button type="button" (click)="saveFee(r)">Save private fee receipt</button>
+      }@else if(sponsor.status()){
+        <p role="status">{{sponsor.status()}}</p>
+        @if(sponsor.qr();as image){<img [src]="image" width="208" height="208" alt="Private Sage pairing code">}
+        @if(sponsor.link()){<button type="button" (click)="sponsor.copy()">Copy private Sage link</button>}
+        <button type="button" (click)="sponsor.cancel()">Cancel Sage review</button>
+      }@else{
+        @switch(fee()?.state){
+          @case('SAVED'){<p role="status">Sage signature saved. Your vote counts once Chia confirms it. No further signature is needed.</p>}
+          @case('FREE'){<p>No fee is currently required. No Sage signature is needed.</p>}
+          @case('WAITING'){<p>No fee sponsorship is ready for this vote. Check again after the operator approves the fee source.</p>}
+          @case('REVIEW'){
+            @if(fee()?.plan;as plan){
+              <p><strong>{{xch(plan.grant.feeMojos)}}</strong> from {{plan.wallet}} for this {{r.selectedWeight|number}} SGT vote.</p>
+              <p>One input of {{xch(plan.grant.sourceAmountMojos)}} returns {{xch(plan.grant.changeMojos)}} to the same wallet.</p>
+              <p>Valid until {{central(plan.grant.expiresAt)}}. You’re authorizing this exact fee. The operator submits separately.</p>
+              <details><summary>Check fee details</summary><p>Input <code>{{plan.grant.sourceCoin}}</code></p>
+                <p>Change <code>{{plan.grant.changeAddress}}</code></p><p>Proposal <code>{{plan.grant.proposalId}}</code></p></details>
+              <button type="button" class="primary" [disabled]="busy() || clock()>=plan.grant.expiresAt" (click)="pay(r)">Review fee in Sage</button>
+            }
+          }
+          @default{<p>@if(installation.mode==='file'){If the operator confirms a fee is required, verify the approved file with its separately supplied code. The file stays in this tab.}@else{Check whether your vote needs a separate XCH fee. Checking won’t open your wallet.}</p>}
+        }
+        @if(installation.mode==='file'){
+          <label>Operator SHA-256 code <input #pin type="text" maxlength="66" autocomplete="off" spellcheck="false"></label>
+          <label>Approved fee file <input #offer type="file" accept=".json" (change)="importOffer(r,offer,pin)" [disabled]="busy()"></label>
+        }@else if(fee()?.state!=='SAVED'){<button type="button" [disabled]="busy()" (click)="price(r)">Check network fee</button>}
+      }
+    </section>
+  }
   <details><summary>Review identifiers</summary><dl><dt>Publication</dt><dd><code>{{scope().publication}}</code></dd>
     <dt>Holder package</dt><dd><code>{{r.packageId}}</code></dd></dl></details>
   <button type="button" [disabled]="busy()" (click)="restore(r.packageId)">Check recorded holder authorizations</button>
   </article>
 }
-@if(busy()){<p role="status">Checking the holder review…</p>}
+}
+@if(busy() && !sponsor.status()){<p role="status">Checking the holder review…</p>}
 @if(message()){<p role="status">{{message()}}</p>}
 @if(error()){<p role="alert">{{error()}}</p>}
 </section>
