@@ -1,3 +1,4 @@
+import { committeeDecision } from './committee-agenda';
 /** Independently bind whole-coin wallet effects to the displayed proposal. */
 import { getBytes,sha256,toUtf8Bytes } from 'ethers';
 import { environment } from '../../environments/environment';
@@ -74,8 +75,9 @@ export function validateGenerationBallot(source:GenerationBallotReview, main?:Ma
     (r.kind==='OPEN_PROPOSAL'?hash(req.consentPackageId) && r.votingClosesAt===null && r.selectedWeight>=10000:
       req.consentPackageId===null && uint(r.votingClosesAt) && (main?r.expiresAt<=r.votingClosesAt:r.expiresAt===r.votingClosesAt)));
   if(main)check(environment.chiaNetwork==='mainnet' && main.generation===r.generationId && main.proposal===r.proposalId &&
-    hash(main.publication) && r.proposal.kind==='STATUTES' && r.proposal.statutes?.recordKind==='COLLECTION' &&
-    r.proposal.statutes.record[1]===87_000_000_000 && r.proposal.statutes.record[2]===87_000_000_000 && r.votingSeconds===259200 &&
+    hash(main.publication) && ((r.proposal.kind==='STATUTES' && r.proposal.statutes?.recordKind==='COLLECTION' &&
+    r.proposal.statutes.record[1]===87_000_000_000 && r.proposal.statutes.record[2]===87_000_000_000) ||
+      (hash(main.publicationDigest) && main.feeCapMojos===0 && !!committeeDecision(r.proposal,r.generationId))) && r.votingSeconds===259200 &&
     (r.kind!=='OPEN_PROPOSAL' || req.consentPackageId===main.publication) && uint(main.feeCapMojos) && req.feeCapMojos===ballotFee(main,r.kind));
   const p=r.proposal,bill=reconstructGovernedBill(p,environment.solslotProtocol.generationHolderBindings.reserveOwner);
   check(bill.hash===p.billHash && list([t(main?'HOLDER_PROPOSAL_V2':'HOLDER_PROPOSAL_V1'),a(r.generationId),n(r.proposalNonce),bill,

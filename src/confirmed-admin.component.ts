@@ -1,3 +1,4 @@
+import { selectedCommitteeBill, committeeDecision } from './app/utils/committee-agenda';
 import {Command,Receipt,Source,PublicationSeat,verifyPublication,sameSource,openBefore} from './sunnymeade-publication';
 import {SunnymeadeReadiness} from './sunnymeade-readiness.component';
 import {generation as sunnymeadeGeneration} from './mainnet-edition-check';
@@ -389,7 +390,7 @@ export class ConfirmedAdmin {
   private review(source:GenerationConsentReview) {
     const reviewed=validateSelectedConsent(source,this.config()!);
     if(this.valuation)check(reviewed.proposalId===this.valuation.proposalId &&
-      reviewed.requestDigest===this.valuation.requestDigest && reviewed.proposal?.kind==='STATUTES');
+      reviewed.requestDigest===this.valuation.requestDigest && selectedCommitteeBill(reviewed.proposal,reviewed.generationId));
     return reviewed;
   }
   canPrepareValuation() {
@@ -414,7 +415,8 @@ export class ConfirmedAdmin {
     this.remote.assertAccount(s.wallet);this.remember(this.remote);this.notice.set('Your Base wallet is connected. Reopen your saved review when ready.');
   });}
   async refresh(){await this.run(()=>this.refreshRows(this.selected(this.session)));}
-  label(r:GenerationConsentReview){return this.valuation?'1212 Sunnymeade valuation':r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote';}
+  decisionFor(r:GenerationConsentReview){return committeeDecision(r.proposal,r.generationId);}
+  label(r:GenerationConsentReview){return this.decisionFor(r)?.title ?? (this.valuation?'1212 Sunnymeade valuation':r.kind==='PAUSE_NEW_OPERATIONS'?'Pause new operations':'Publish a '+this.billLabel(r.proposal?.kind||'')+' for a holder vote');}
   myChallenge(r:GenerationConsentReview){return r.challenges.find(c=>c.slot===this.session?.slot&&c.publicKey===this.session?.key);}
   details(r:GenerationConsentReview){return JSON.stringify(r.request,null,2);}
   canSign(r:GenerationConsentReview){const s=this.session;return !!s && (r.requestDigest!==this.sponsor.publicationDigest || (this.sponsor.terms?.expiresAt??0)>now()) && s.expires>now() && r.expiresAt>now() && r.stage==='AWAITING_APPROVALS' &&

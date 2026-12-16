@@ -1,3 +1,4 @@
+import { selectedCommitteeBill } from './app/utils/committee-agenda';
 import type {GenerationConsentReview} from './app/services/generation-consent.service';
 
 const stages = [
@@ -31,7 +32,7 @@ const uint = (n: unknown): n is number => typeof n==='number' && Number.isSafeIn
 export function validateOpeningStatus(raw: unknown, review: GenerationConsentReview, now: number): MainnetOpeningStatus {
   const result=raw as MainnetOpeningStatus;
   const duration=(review as GenerationConsentReview & {votingSeconds?: number}).votingSeconds;
-  requireMatch(result && result.network==='mainnet' && (review.network as string)==='mainnet' && review.proposal?.kind==='STATUTES' &&
+  requireMatch(result && result.network==='mainnet' && (review.network as string)==='mainnet' && selectedCommitteeBill(review.proposal,review.generationId) &&
     result.generationId===review.generationId && result.packageId===review.packageId &&
     result.requestDigest===review.requestDigest && !!review.proposalId && result.proposalId===review.proposalId &&
     stages.includes(result.stage) && ['AWAITING_APPROVALS','EXPIRED','READY'].includes(result.approvalStage) &&

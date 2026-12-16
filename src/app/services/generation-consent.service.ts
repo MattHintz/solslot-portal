@@ -31,7 +31,8 @@ export interface GenerationConsentReview {
 }
 export interface GenerationConsentRequest extends Omit<MaintenanceRequest,'kind'> {
   kind:'PUBLICATION_APPROVAL'|'PAUSE_NEW_OPERATIONS';coadministratorSlot:number;
-  proposalKind?:'UPGRADE'|'PARAMETERS'|'STATUTES'|'REOPEN'|'MINT_TEST_ONLY'|'FUND_REDEMPTION';
+  proposalKind?:'UPGRADE'|'PARAMETERS'|'STATUTES'|'REOPEN'|'MINT_TEST_ONLY'|'FUND_REDEMPTION'|'GRANT';
+  grant?:import('../utils/generation-governed-bill').GrantIntent;
   mintReviewId?:string;
 }
 
@@ -92,6 +93,7 @@ export class GenerationConsentService {
       coadministratorSlot:request.coadministratorSlot,expectedInputs:{...request.expectedInputs,components:request.expectedInputs.components??{}},
       feeCapMojos:request.feeCapMojos,proposalKind:request.proposalKind??null,upgrade:request.upgrade??null,
       parameters:request.parameters??null,scope:request.scope??null,
+      ...(request.grant ? {grant:request.grant} : {}),
       ...(request.statutes ? {statutes:request.statutes} : {}),
       ...(request.redemption ? {redemption:request.redemption} : {}),
       ...(request.mintReviewId ? {mintReviewId:request.mintReviewId} : {})};

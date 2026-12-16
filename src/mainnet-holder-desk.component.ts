@@ -1,3 +1,4 @@
+import { committeeDecision } from './app/utils/committee-agenda';
 import {installation} from './committee-installation';
 import {CommitteeSigning,CommitteeError} from './committee-signing';
 import {FeePlan,checkedFee,xch} from './committee-fee';
@@ -208,6 +209,7 @@ export class MainnetHolderDesk implements OnInit {
     this.fee.set(saved);
   });}
   readonly scope=input.required<MainnetBallotScope>();
+  readonly decisionFor=committeeDecision;
   readonly session=input.required<HolderSession>();
   readonly wallets=input.required<BrowserWallet[]>();
   readonly clock=voteClock();
