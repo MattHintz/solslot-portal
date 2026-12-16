@@ -1,3 +1,4 @@
+import {getAddress} from 'ethers';
 import {TestBed} from '@angular/core/testing';
 import {By} from '@angular/platform-browser';
 import {provideRouter} from '@angular/router';
@@ -115,6 +116,117 @@ describe('Confirmed Desk transport continuity',()=>{
     expect(()=>restored.assertAccount(address)).not.toThrow();
     restored.reset();expect(b.saved()).toBeUndefined();
   });
+  it('releases a document without disconnecting the verified Sage or Base connection',async()=>{
+    const ns=native(),bs=base(),n=peer(ns),p=peer(bs),w=sage(n),b1=ethereum(p);
+    await w.connect('sage','',true,true);w.rememberDesk(true);
+    await b1.connect(true);b1.rememberDesk(true);
+    w.reset(true);b1.reset(true);
+    expect(n.disconnect).not.toHaveBeenCalled();expect(p.disconnect).not.toHaveBeenCalled();
+    expect(a.trusted()).toBeTrue();expect(b.trusted()).toBeTrue();
+    const next=sage(n),second=ethereum(p);
+    await next.connect('sage','',true,true);await second.connect(true);
+    expect(n.connect).toHaveBeenCalledTimes(1);expect(p.connect).toHaveBeenCalledTimes(1);
+    expect(p.request).not.toHaveBeenCalled();
+    second.reset();next.reset();
+    expect(a.saved()).toBeUndefined();expect(b.saved()).toBeUndefined();
+  });
+  it('keeps a newer browser selection when an older topic expires',()=>{
+    const old=base(),next={...base(),topic:'new-topic'};
+    b.save(old,getAddress(address),true);b.save(next,getAddress(address),true);
+    b.forgetSession(old);
+    expect(b.verifies(b.saved()!,next,getAddress(address))).toBeTrue();
+  });
+  it('supports recovering from a sleeping saved connection without clearing its marker first',async()=>{
+    const old=base(),next={...base(),topic:'new-topic'},p=peer(next),w=ethereum(p);
+    b.save(old,getAddress(address),true);
+    await expectAsync(w.connect(true)).toBeRejected();
+    expect(p.connect).not.toHaveBeenCalled();expect(b.verifies(b.saved()!,old,getAddress(address))).toBeTrue();
+    await w.connect(true,true);
+    expect(p.connect).toHaveBeenCalledTimes(1);expect(b.verifies(b.saved()!,old,getAddress(address))).toBeTrue();
+    expect(p.request).not.toHaveBeenCalled();w.rememberDesk(true);
+    expect(b.verifies(b.saved()!,next,getAddress(address))).toBeTrue();w.reset();
+  });
+  const expanded=(account=address)=>{
+    const s={...base(),topic:'two-networks'};
+    s.namespaces.eip155.accounts.push('eip155:1:'+account);
+    s.namespaces.eip155.chains.push('eip155:1');
+    return s;
+  };
+  for(const mismatch of [false,true])it('adds Ethereum only for the matching Base account, different owner = '+mismatch,async()=>{
+    const s={...base(),pairingTopic:'existing-pair'},p=peer(s),w=ethereum(p);
+    await w.connect(true);w.rememberDesk(true);
+    const auth=p.connect.calls.mostRecent().args[0];
+    expect(auth.requiredNamespaces.eip155.chains).toEqual(['eip155:8453']);
+    expect(auth.optionalNamespaces.eip155.chains).toEqual(['eip155:1']);
+    expect(w.holderAccess(address)).toBe('permission');
+    const next=expanded(mismatch?'0x'+'ab'.repeat(20):address);
+    (p.session as any).get=(topic:string)=>topic===next.topic?next:s;
+    p.connect.and.resolveTo({approval:async()=>next});
+    if(mismatch){
+      await expectAsync(w.enableEthereum(address)).toBeRejected();
+      expect(w.holderAccess(address)).toBe('permission');expect(b.verifies(b.saved()!,s,getAddress(address))).toBeTrue();
+      expect(p.disconnect.calls.mostRecent().args[0].topic).toBe(next.topic);
+    }else{
+      expect(await w.enableEthereum(address)).toBeTrue();
+      expect(w.holderAccess(address)).toBe('ready');expect(b.verifies(b.saved()!,next,getAddress(address))).toBeTrue();
+    }
+    expect(p.connect.calls.mostRecent().args[0].pairingTopic).toBe(s.pairingTopic);
+    expect(w.accessUri()).toBe('');expect(p.request).not.toHaveBeenCalled();w.reset();
+  });
+  it('ignores a permission response arriving after cancellation and retains the Base login',async()=>{
+    const s=base(),p=peer(s),w=ethereum(p);
+    await w.connect(true);w.rememberDesk(false);
+    let release!:(s:any)=>void;
+    const pending=new Promise(r=>release=r);
+    p.connect.and.resolveTo({uri:'wc:synthetic',approval:()=>pending});
+    const result=w.enableEthereum(address,true);
+    await Promise.resolve();await Promise.resolve();await Promise.resolve();
+    expect(w.authorizing()).toBeTrue();w.cancelAccess();release(expanded());
+    await expectAsync(result).toBeRejected();
+    expect(w.authorizing()).toBeFalse();expect(w.accessUri()).toBe('');
+    expect(w.holderAccess(address)).toBe('permission');expect(p.request).not.toHaveBeenCalled();w.reset();
+  });
+  it('keeps the verified Desk when an approved network is selected and invalidates it on a real disconnect',async()=>{
+    const p=peer(expanded()),events:any={},w=ethereum(p),lost=jasmine.createSpy();
+    (p as any).on=(event:string,fn:Function)=>events[event]=fn;
+    w.onDeskLost(lost);
+    await w.connect(true);w.rememberDesk(true);
+    const topic=expanded().topic;
+    for(const data of ['0x1','0x2105','eip155:1'])events.session_event({topic,params:{event:{name:'chainChanged',data}}});
+    expect(w.holderAccess(address)).toBe('ready');expect(lost).not.toHaveBeenCalled();
+    events.session_delete({topic:'old-topic'});expect(lost).not.toHaveBeenCalled();
+    events.session_delete({topic});expect(lost).toHaveBeenCalledTimes(1);
+    expect(w.holderAccess(address)).toBe('disconnected');expect(b.saved()).toBeUndefined();
+  });
+  it('keeps a verified update resumable without renewing its lifetime or accepting an owner change',async()=>{
+    const s=base(),p=peer(s),events:any={},w=ethereum(p),lost=jasmine.createSpy();
+    (p as any).on=(name:string,handler:Function)=>{
+      const prior=events[name];
+      events[name]=(event:unknown)=>{prior?.(event);handler(event);};
+    };
+    w.onDeskLost(lost);await w.connect(true);w.rememberDesk(true);
+    const until=b.saved()!.until,updated={...expanded(),topic:s.topic,expiry:s.expiry+120};
+    p.session.get=()=>updated;p.session.getAll=()=>[updated];
+    events.session_update({topic:s.topic,params:{namespaces:updated.namespaces}});
+    expect(b.saved()!.until).toBe(until);
+    expect(w.holderAccess(address)).toBe('ready');
+    sessionStorage.removeItem((b as any).key);
+    const second=ethereum(p);await second.connect(true);
+    expect(p.connect).toHaveBeenCalledTimes(1);expect(p.request).not.toHaveBeenCalled();
+    const changed=base();changed.namespaces.eip155.accounts=['eip155:8453:0x'+'ef'.repeat(20)];
+    events.session_update({topic:s.topic,params:{namespaces:changed.namespaces}});
+    expect(lost).toHaveBeenCalledTimes(1);expect(b.saved()).toBeUndefined();
+    expect(w.holderAccess(address)).toBe('disconnected');expect(second.holderAccess(address)).toBe('disconnected');
+  });
+  it('supports an explicit new Sage link when the prior topic cannot respond',async()=>{
+    const old=native(),next={...native(),topic:'new-sage'},p=peer(next),w=sage(p);
+    a.save(old,key,true);
+    await expectAsync(w.connect('sage','',true,true)).toBeRejected();
+    await w.connect('sage','',true,true,true);
+    expect(p.connect).toHaveBeenCalledTimes(1);expect(a.verifies(a.saved()!,old,key)).toBeTrue();
+    w.rememberDesk(true);
+    expect(a.verifies(a.saved()!,next,key)).toBeTrue();w.reset();
+  });
   for(const problem of ['chain','account','ping']){
     it('keeps a Base '+problem+' failure separate from fresh pairing',async()=>{
       const s=base(),p=peer(s),w=ethereum(p);await w.connect(true);w.rememberDesk(true);
@@ -135,6 +247,25 @@ describe('Confirmed Desk session lifecycle',()=>{
     spyOnProperty(document,'hidden','get').and.callFake(()=>hidden);
     TestBed.configureTestingModule({imports:[ConfirmedAdmin,FounderDesk,MainnetHolderDesk],
       providers:[provideHttpClient(),provideHttpClientTesting(),provideRouter([])]});
+  });
+  for(const kind of ['sage','walletconnect'] as const)it('leads with the saved '+kind+' and sends the new-link button to fresh pairing',async()=>{
+    const f=TestBed.createComponent(ConfirmedAdmin),c=f.componentInstance;
+    spyOn(c,'config').and.returnValue({generation:fixture,daily:[key]} as any);
+    spyOn(c,'savedWallet').and.returnValue(kind==='sage'?'Sage':'Base WalletConnect');
+    const n=spyOn(c.native,'connect').and.rejectWith(new Error('asleep'));
+    const w=spyOn(c.remote,'connect').and.rejectWith(new Error('asleep'));
+    const challenge=spyOn<any>(c,'request');
+    const click=async(label:string)=>{
+      f.detectChanges();
+      const b=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+      expect(b).toBeTruthy();b.click();await new Promise(r=>setTimeout(r,5));
+    };
+    await click('Continue with '+(kind==='sage'?'Sage':'WalletConnect'));
+    expect(c.retryWallet()).toBe(kind);
+    await click('Use a new pairing link');
+    if(kind==='sage'){expect(n.calls.mostRecent().args).toEqual(['sage','',true,true,true]);expect(w).not.toHaveBeenCalled();}
+    else{expect(w.calls.mostRecent().args).toEqual([true,true]);expect(n).not.toHaveBeenCalled();}
+    expect(challenge).not.toHaveBeenCalled();expect(c.seat()).toBeNull();f.destroy();
   });
   function start(){
     const f=TestBed.createComponent(ConfirmedAdmin),c=f.componentInstance;
@@ -163,6 +294,12 @@ describe('Confirmed Desk session lifecycle',()=>{
     expect(c.holderSession()).toBe(s);expect(s.token).toBe('after-test');expect(s.expires).toBe(time+900);
     expect(data(sessionStorage)+data(localStorage)).not.toContain('after-test');
     expect(sign).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled();http.verify();
+  });
+  it('renews an active sign-in early enough to return from a phone wallet without a new QR',async()=>{
+    const {s,c}=start(),calls=spyOn<any>(c,'request').and.callFake(async (m:string)=>m==='POST'?a():v());
+    time+=680;act(c);await Promise.resolve();await Promise.resolve();
+    expect(calls).toHaveBeenCalledTimes(2);expect(s.token).toBe('after-test');
+    expect(c.holderSession()).toBe(s);expect(c.activity.warning()).toBe(0);
   });
   it('uses actual short expiry and handles recent activity only while visible',async()=>{
     const {c,s}=start();s.expires=time+80;c.activity.start(s.expires);

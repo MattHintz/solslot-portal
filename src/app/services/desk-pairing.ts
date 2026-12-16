@@ -56,5 +56,22 @@ export class DeskPairing {
     this.remove(true);
     return tab;
   }
+  // A wallet can update its permissions in place. Rebind only an already
+  // verified hint, preserving both the tab/browser choice and original limit.
+  updateSession(before:Link,after:Link,owner:string){
+    if(before.topic!==after.topic || !Number.isSafeInteger(after.expiry) || after.expiry<=clock())return;
+    for(const browser of [false,true]){
+      const old=this.read(browser);
+      if(!old || old.match!==this.fingerprint(before) || old.owner!==digest([old.match,owner]))continue;
+      const match=this.fingerprint(after);
+      this.write(browser,{match,owner:digest([match,owner]),until:Math.min(old.until,after.expiry)});
+    }
+  }
+  forgetSession(s:Link){
+    // A closing or superseded tab must never erase a newer pairing in this profile.
+    for(const browser of [false,true]){
+      if(this.read(browser)?.match===this.fingerprint(s))this.remove(browser);
+    }
+  }
   clear(){this.remove(false);this.remove(true);}
 }

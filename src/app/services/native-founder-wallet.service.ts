@@ -94,6 +94,13 @@ export class NativeFounderWallet {
   private pending=new AbortController();private session?:WsSession; private app?:NativeWalletApp; private revision=0; private binding=''; private address=''; private key=''; private pinnedAddress='';
   readonly deskPairing=new DeskPairing('sage');
   private deskSession=false;
+  private readonly deskLost=new Set<()=>void>();
+  onDeskLost(fn:()=>void){this.deskLost.add(fn);return ()=>this.deskLost.delete(fn);}
+  private lost(topic:string){
+    if(!this.deskSession||this.session?.topic!==topic)return;
+    this.reset();
+    for(const fn of this.deskLost)fn();
+  }
   private supportsDesk(s:WsSession){
     const n=s.namespaces?.['chia'];
     return !!n && Object.keys(s.namespaces).length===1 && n.accounts?.length===1 &&
@@ -130,15 +137,19 @@ export class NativeFounderWallet {
       if(rev!==this.revision)return abort();
       // Do not disconnect, sign with or silently replace a saved session on a failed probe.
       this.session=undefined;
-      throw new Error('Could not verify your saved connection. Open Sage and try again, or forget the saved wallet to pair again.');
+      throw new Error('Could not verify your saved connection. Open Sage and try again, or use a new pairing link.');
     }
   }
   private async transport():Promise<SignClient> {
     if(!this.clientInit) this.clientInit=(async()=>{
       const {default:Client}=await import('@walletconnect/sign-client');
-      return this.client=await Client.init({projectId:environment.walletConnectProjectId,metadata:{
+      const client=await Client.init({projectId:environment.walletConnectProjectId,logger:'silent',metadata:{
         name:'Solslot administrator',description:'Chia mainnet founder desk',url:'https://solslot.com',
         icons:['https://solslot.com/favicon.ico']}});
+      client.on('session_delete',e=>this.lost(e.topic));
+      client.on('session_expire',e=>this.lost(e.topic));
+      client.on('session_update',e=>{if(JSON.stringify(e.params.namespaces)!==this.binding)this.lost(e.topic);});
+      return this.client=client;
     })().catch(e=>{this.clientInit=undefined;throw e;});
     return this.clientInit;
   }
@@ -180,19 +191,20 @@ export class NativeFounderWallet {
     if(await this.currentAddress(rev)!==address) return abort();
     return {key,sig};
   }
-  async connect(app:NativeWalletApp,referenceAddress='',spends=false,allowDeskResume=false):Promise<string>{
+  async connect(app:NativeWalletApp,referenceAddress='',spends=false,allowDeskResume=false,fresh=false):Promise<string>{
     if (environment.chiaNetwork!=='mainnet' || !environment.walletConnectProjectId) throw new Error('Mainnet wallet pairing is unavailable.');
     if(referenceAddress && (app!=='reference' || !addrOk(referenceAddress)))throw new Error('Enter the original Chia mainnet address for this administrator.');
     const desk=app==='sage'&&spends&&allowDeskResume;
-    if(this.app===app && this.deskSession===desk && this.key && this.pinnedAddress===referenceAddress && (!spends || this.session?.namespaces['chia']?.methods.includes('chip0002_signCoinSpends'))){const revision=this.revision;
+    if(fresh && !desk)return abort();
+    if(!fresh && this.app===app && this.deskSession===desk && this.key && this.pinnedAddress===referenceAddress && (!spends || this.session?.namespaces['chia']?.methods.includes('chip0002_signCoinSpends'))){const revision=this.revision;
       try{if(await this.currentAddress(revision)===this.address)return 'chia_bls:'+this.key;}catch{}
       if(revision!==this.revision)return abort();
-      if(desk)throw new Error('The Sage wallet changed or is unavailable. Check your wallet or forget the saved wallet to pair again.');
+      if(desk)throw new Error('The Sage wallet changed or is unavailable. Check your wallet or use a new pairing link.');
     }
-    this.reset(); const rev=this.revision; this.app=app;this.deskSession=desk;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
+    this.reset(true); const rev=this.revision; this.app=app;this.deskSession=desk;this.pinnedAddress=referenceAddress;this.stage.set('Preparing a Chia mainnet pairing link…');
     try{
       const client=await timed(this.transport(),15_000,this.pending.signal);if(rev!==this.revision)return abort();
-      if(desk){
+      if(desk && !fresh){
         const restored=await this.resumeDesk(client,rev);
         if(rev!==this.revision)return abort();
         if(restored)return restored;
@@ -254,10 +266,12 @@ export class NativeFounderWallet {
       return sig;
     }finally{this.stage.set('');}
   }
-  reset():void {
-    if(this.deskSession && this.session)this.deskPairing.clear();
+  reset(leavingPage=false):void {
+    const hint=leavingPage && this.deskSession && this.deskPairing.saved();
+    const retained=hint && this.session && this.deskPairing.verifies(hint,this.session,this.key);
+    if(!retained && this.deskSession && this.session)this.deskPairing.forgetSession(this.session);
     this.deskSession=false;++this.revision;this.pending.abort();this.pending=new AbortController(); const old=this.session; this.session=undefined;this.binding='';this.app=undefined;this.key='';this.address='';this.pinnedAddress='';
     this.pairing.set(null);this.qr.set('');this.stage.set('');
-    if(old&&this.client)void this.client.disconnect({topic:old.topic,reason:{code:6000,message:'Closed founder desk connection'}}).catch(()=>{});
+    if(old && !retained && this.client)void this.client.disconnect({topic:old.topic,reason:{code:6000,message:'Closed founder desk connection'}}).catch(()=>{});
   }
 }

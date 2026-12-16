@@ -48,12 +48,41 @@
     {{r.votingClosesAt?'The original voting deadline remains fixed.':'The 72-hour voting window begins at confirmed opening.'}}</p>
   <p class="deadline">{{expired(r)?'Signing window ended':'Sign by'}} {{r.expiresAt*1000|date:'medium':'UTC'}} UTC.</p>
   <p>Reviewed fee ceiling {{r.feeCapMojos}} mojos.</p>
+  @if(session().remote && remote.authorizing()){
+    <section class="pair-box" aria-label="WalletConnect network access">
+      <p role="status">Allow Base and Ethereum Mainnet for the same account in your wallet. This step only connects the networks.</p>
+      @if(remote.accessUri();as link){
+        @if(remote.accessQr();as qr){<img [src]="qr" width="208" height="208" alt="Private WalletConnect pairing code">}
+        <label>Private pairing link <input readonly [value]="link" autocomplete="off" spellcheck="false"></label>
+        <button type="button" (click)="copyAccess()">Copy WalletConnect link</button>
+      }
+      <button type="button" (click)="remote.cancelAccess()">Cancel connection request</button>
+    </section>
+  }
   @for(row of r.holders;track row.request.sgtCoinId;let i=$index){
     <solslot-holder-authorization-row tabindex="-1" [id]="'holding-'+r.packageId+'-'+i" [row]="row" [assigned]="row.context.owner.publicKey===session().key"
       [signed]="signed(r,row.request.sgtCoinId)" [expired]="expired(r)" [confirmed]="false"
       [walletLabel]="row.context.owner.authType===1?'Sage wallet':'Ethereum wallet'" ticker="XCH">
     @if(canSign(r,i)){
       @if(row.context.owner.authType===1){<button class="primary" type="button" [disabled]="busy()" (click)="sign(i)">Review SGT lock in Sage</button>}
+      @else if(session().remote){
+        @switch(remote.holderAccess(session().wallet)){
+          @case('ready'){
+            <p>WalletConnect · Ethereum Mainnet · Same account as your Desk sign-in</p>
+            <button class="primary" type="button" [disabled]="busy()" (click)="sign(i,'walletconnect')">Review SGT lock in WalletConnect</button>
+          }
+          @case('permission'){
+            <p>You signed in on Base. Allow Ethereum Mainnet on the same account to review this SGT lock. You’ll review the lock separately.</p>
+            <button class="primary" type="button" [disabled]="busy()" (click)="allowEthereum()">Allow Ethereum in WalletConnect</button>
+            @if(retryAccess()){
+              <button type="button" [disabled]="busy()" (click)="allowEthereum(true)">Use a new WalletConnect link</button>
+            }
+          }
+          @default{
+            <p role="status">Your WalletConnect session ended. Sign in with the same account to return to this review.</p>
+          }
+        }
+      }
       @else{
         <p>Use the same EVM account. The SGT custody message uses Ethereum Mainnet (chain 1).</p>
         @for(w of wallets();track w.provider){<button class="primary" type="button" [disabled]="busy()" (click)="sign(i,w)">Review SGT lock in {{w.label}}</button>}

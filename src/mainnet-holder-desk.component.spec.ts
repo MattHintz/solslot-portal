@@ -1,5 +1,6 @@
 import {Wallet,getBytes,hexlify,sha256,toUtf8Bytes} from 'ethers';
 import {AugSchemeMPL} from 'chia-bls';
+import {MainnetBaseWalletConnect} from './app/services/mainnet-base-walletconnect.service';
 import {EvmWalletService} from './app/services/evm-wallet.service';
 import {MAINNET_AD,canonicalConsent} from './app/utils/generation-consent-review';
 import {TestBed} from '@angular/core/testing';
@@ -100,6 +101,84 @@ describe('Sunnymeade Mainnet holder wallet review',()=>{
     return {f,c,http,url};
   }
   async function until(predicate:()=>boolean){for(let i=0;i<100&&!predicate();i++)await new Promise(r=>setTimeout(r,5));expect(predicate()).toBeTrue();}
+  function pairedHolder(installed=true){
+    const f=TestBed.createComponent(MainnetHolderDesk),c=f.componentInstance;
+    const row=v.holders[0],owner=row.context.owner;
+    const session={wallet:owner.address!,key:owner.publicKey,expires:v.expiresAt,token:'synthetic-holder',remote:true};
+    f.componentRef.setInput('scope',scope);f.componentRef.setInput('session',session);
+    const extension=jasmine.createSpy('extension');
+    f.componentRef.setInput('wallets',installed?['Rabby Wallet','Coinbase Wallet','MetaMask'].map(label=>({label,provider:{request:extension}})):[]);
+    f.componentRef.setInput('linkedBallot',v.packageId);
+    const http=TestBed.inject(HttpTestingController),url=environment.faucetApi+'/valuation/admin/generation/consents/'+scope.publication+'/holder-ballots/'+v.packageId;
+    const wallet=TestBed.inject(MainnetBaseWalletConnect);
+    const access=spyOn(wallet,'holderAccess').and.returnValue('ready');
+    const sign=spyOn(wallet,'signHolderLock').and.callFake(async (_owner,_raw,_ctx,check)=>{
+      await check();await check();return '0x'+'34'.repeat(65);
+    });
+    const allow=spyOn(wallet,'enableEthereum').and.resolveTo(true);
+    f.detectChanges();http.expectOne(url).flush(review());
+    return {f,c,http,url,wallet,access,sign,allow,extension,session};
+  }
+  for(const installed of [true,false])it('uses the signed-in WalletConnect owner with '+(installed?'three injected wallets':'no extensions'),async()=>{
+    const {f,c,http,url,sign,allow,extension,session}=pairedHolder(installed);
+    await until(()=>!c.busy());f.detectChanges();
+    expect(f.nativeElement.textContent).not.toMatch(/Rabby|MetaMask|Coinbase|extension to approve/);
+    expect(sign).not.toHaveBeenCalled();expect(allow).not.toHaveBeenCalled();
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Review SGT lock in WalletConnect');
+    expect(button).toBeTruthy();button.click();
+    http.expectOne(url).flush(review());await until(()=>sign.calls.count()>0);
+    expect(sign.calls.mostRecent().args[0]).toBe(session.wallet);
+    for(let i=0;i<2;i++){
+      http.expectOne(url+'/check-inputs').flush({packageId:v.packageId,generationId:v.generationId,unchanged:true});
+      await new Promise(r=>setTimeout(r,5));
+    }
+    const write=http.expectOne(url+'/sign'),coinId=v.holders[0].request.sgtCoinId;
+    expect(write.request.body).toEqual({coinId,signature:'0x'+'34'.repeat(65)});
+    write.flush({...review(),signatures:[{coinId,signedAt:v.createdAt+1}]});await until(()=>!c.busy());
+    expect(extension).not.toHaveBeenCalled();expect(c.review()?.signatures[0].coinId).toBe(coinId);
+    http.verify();f.destroy();
+  });
+  it('separates the Ethereum permission step from reviewing or signing the lock',async()=>{
+    const {f,c,http,access,sign,allow,extension}=pairedHolder();
+    access.and.returnValue('permission');await until(()=>!c.busy());f.detectChanges();
+    expect(f.nativeElement.textContent).not.toContain('Review SGT lock in');
+    const button=[...f.nativeElement.querySelectorAll('button')].find(b=>b.textContent.trim()==='Allow Ethereum in WalletConnect');
+    button.click();await until(()=>!c.busy());
+    expect(allow).toHaveBeenCalledOnceWith(v.holders[0].context.owner.address!,false);
+    expect(sign).not.toHaveBeenCalled();expect(extension).not.toHaveBeenCalled();
+    expect(c.review()?.packageId).toBe(v.packageId);http.verify();f.destroy();
+  });
+  it('does not switch away from WalletConnect when the session changes',async()=>{
+    const {f,c,http,url,access,sign,extension}=pairedHolder();
+    await until(()=>!c.busy());access.and.returnValue('disconnected');f.detectChanges();
+    expect(f.nativeElement.textContent).not.toMatch(/Review SGT lock in|Rabby|MetaMask|Coinbase/);
+    const action=c.sign(0,c.wallets()[0]);http.expectOne(url).flush(review());await action;
+    expect(sign).not.toHaveBeenCalled();expect(extension).not.toHaveBeenCalled();http.verify();f.destroy();
+  });
+  it('reconstructs the exact lock on chain 1 through an already paired Desk session',async()=>{
+    const cfg:any=environment, prior=[cfg.eip712ChainId,cfg.walletConnectProjectId];
+    const remote=TestBed.inject(MainnetBaseWalletConnect);
+    const owner=new Wallet('0x'+'01'.repeat(32)),row=v.holders[0],chains=['eip155:8453','eip155:1'];
+    const active={topic:'local-simulation',expiry:v.expiresAt,namespaces:{eip155:{
+      chains,methods:['eth_signTypedData_v4'],accounts:chains.map(c=>c+':'+owner.address),events:[]}}};
+    const peer={connect:jasmine.createSpy().and.resolveTo({uri:'wc:synthetic',approval:async()=>active}),session:{get:()=>active},
+      disconnect:jasmine.createSpy().and.resolveTo(),on:()=>{},request:jasmine.createSpy().and.callFake(async(q:any)=>{
+        expect(q.topic).toBe(active.topic);expect(q.chainId).toBe(chains[1]);expect(q.request.method).toBe('eth_signTypedData_v4');
+        const t=JSON.parse(q.request.params[1]);expect(t).toEqual(row.request.typedData);
+        const {EIP712Domain:_,...types}=t.types;return owner.signTypedData(t.domain,types,t.message);
+      })};
+    try{
+      cfg.eip712ChainId=8453;cfg.walletConnectProjectId='synthetic-local';remote.deskPairing.clear();
+      spyOn<any>(remote,'createClient').and.resolveTo(peer);
+      await remote.connect(true);
+      const check=jasmine.createSpy().and.resolveTo();
+      const signature=await remote.signHolderLock(owner.address,row.request,row.context,check);
+      expect(signature.length).toBe(132);expect(check).toHaveBeenCalledTimes(2);
+      const bad=review().holders[0];bad.request.typedData.domain.chainId=8453;
+      await expectAsync(remote.signHolderLock(owner.address,bad.request,bad.context,check)).toBeRejected();
+      expect(peer.request).toHaveBeenCalledTimes(1);expect(peer.connect).toHaveBeenCalledTimes(1);
+    }finally{remote.reset();[cfg.eip712ChainId,cfg.walletConnectProjectId]=prior;}
+  });
   it('restores the exact review without prompting and records only the explicitly chosen owner’s SGT',async()=>{
     const native=TestBed.inject(NativeFounderWallet);
     const sign=spyOn(native,'signSunnymeadeLock').and.callFake(async (_wallet,_request,_context,recheck)=>{await recheck();return '0x'+'12'.repeat(96);});

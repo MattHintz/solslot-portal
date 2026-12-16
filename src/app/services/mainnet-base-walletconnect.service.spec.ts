@@ -31,6 +31,14 @@ describe('Base mainnet administrator WalletConnect',()=>{
         ['owner address','nonce bytes32','issuedAt uint256','authType string','scope string','generationId bytes32'],
         {owner:addr,nonce:h(4),issuedAt:Math.floor(Date.now()/1000),authType:'evm',scope:'admin',generationId:gen});
   }
+  it('preserves the signed-in account and pairing on a declined Desk request',async()=>{
+    svc.deskPairing.clear();const provider=await svc.connect(true);
+    svc.rememberDesk(true);reply=async()=>{throw {code:4001};};
+    await expectAsync(provider.request({method,params:[addr,JSON.stringify(login())]})).toBeRejectedWithError(/declined/);
+    expect(svc.deskPairing.trusted()).toBeTrue();expect(svc.holderAccess(addr)).toBe('permission');
+    expect(peer.disconnect).not.toHaveBeenCalled();expect(await svc.connect(true)).toBe(provider);
+    expect(peer.connect).toHaveBeenCalledTimes(1);
+  });
   it('signs all five founder and post-genesis actions through Base v4; requests no transfer, gas, browser extension or blind-sign RPC',async()=>{
     const p=await svc.connect();expect(await evm.connectMainnetPairedProvider(p)).toBe(addr);expect(evm.connectionKind()).toBe('paired-base');
     expect(peer.connect).toHaveBeenCalledOnceWith({requiredNamespaces:{eip155:{chains:[chain],methods:[method],events:['chainChanged','accountsChanged']}}});
