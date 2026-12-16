@@ -41,7 +41,7 @@
   @if(coins().length){<button type="button" [disabled]="busy()" (click)="coins.set([])">Clear selection</button>}
   <solslot-holder-holdings-picker [holdings]="c.holdings" [eligibleSupply]="c.eligibleSupply" [truncated]="c.truncated"
     [opening]="c.kind==='OPEN_PROPOSAL'" [coinIds]="coins()" [available]="!busy() && currentCatalog()" (changed)="toggle($event.id,$event.checked)"/>
-  <p>Selected proposal · 1212 Sunnymeade valuation and reserve cap</p>
+  <p>Check the proposal details before signing.</p>
   @if(c.votingClosesAt!==null){<p>Voting closes {{central(c.votingClosesAt)}}.</p>}
   <p>Holder authorization fee ceiling {{c.feeCapMojos}} mojos. Each holder authorization preserves the vault and charges the vault zero mojos.</p>
   <button class="primary" type="button" [disabled]="busy() || !canPrepare()" (click)="prepare()">{{c.kind==='OPEN_PROPOSAL'?'Review sponsorship':'Review yes vote'}}</button>
@@ -50,7 +50,10 @@
 @if(review();as r){
   <article class="review" tabindex="-1" [id]="'holder-review-'+r.packageId" [class.expired]="expired(r)">
   <p class="eyebrow">{{r.kind==='OPEN_PROPOSAL'?'Proposal sponsorship':'Holder vote'}} · Chia Mainnet</p>
-  <h3 class="decision-title">1212 Sunnymeade valuation and reserve cap</h3>
+  @if(decisionFor(r.proposal,r.generationId);as choice){
+    <h3 class="decision-title">{{choice.title}}</h3>
+    <p>{{choice.detail}}</p>
+  }@else{<h3 class="decision-title">1212 Sunnymeade valuation and reserve cap</h3>}
   <div class="your-action">
     <div>
       <strong>{{r.signatures.length}} of {{r.holders.length}} authorizations recorded</strong>

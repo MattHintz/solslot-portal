@@ -1,3 +1,4 @@
+import { committeeDecision } from './committee-agenda';
 /** Reconstruct the human-reviewed action before any administrator prompt. */
 import {openingSponsor, sponsoredPublication} from './sunnymeade-opening-sponsor';
 import { getBytes,sha256,toUtf8Bytes,TypedDataEncoder } from 'ethers';
@@ -79,10 +80,18 @@ export function validateSelectedConsent(source:GenerationConsentReview,main?:Con
     check(r.issuedAt===r.createdAt && r.eligibleSupply>0 && r.requiredVotes===Math.ceil(r.eligibleSupply/2) &&
       hash(r.proposalId) && hash(r.billHash) && r.proposal && r.proposal.billHash===r.billHash);
     const p=r.proposal!;
-    check(['UPGRADE','PARAMETERS','STATUTES','REOPEN','MINT_TEST_ONLY','FUND_REDEMPTION'].includes(p.kind));
+    check(['UPGRADE','PARAMETERS','STATUTES','REOPEN','MINT_TEST_ONLY','FUND_REDEMPTION','GRANT'].includes(p.kind));
     if(main)check(p.kind!=='MINT_TEST_ONLY');
     const bill=reconstructGovernedBill(p);
-    if(p.kind==='UPGRADE'){
+    if(main && (p.kind==='GRANT'||p.statutes?.recordKind==='ROUTE')){
+      check(committeeDecision(p,r.generationId) && req.feeCapMojos===0 && req.coadministratorSlot===1 &&
+        (req as typeof req & {votingSeconds?:number}).votingSeconds===259200);
+    }
+    check(p.kind==='GRANT' || req.grant===undefined);
+    if(p.kind==='GRANT'){
+      check(main && canonicalConsent(req.grant)===canonicalConsent(p.grant) && !req.parameters && !req.statutes &&
+        !req.redemption && !req.mintReviewId && !req.upgrade && r.scope===null && !Object.keys(r.expectedInputs.components??{}).length);
+    }else if(p.kind==='UPGRADE'){
       check(canonicalConsent(p.upgrade)===canonicalConsent(req.upgrade));
     }else if(p.kind==='PARAMETERS'){
       check(canonicalConsent(p.parameters)===canonicalConsent(req.parameters));
