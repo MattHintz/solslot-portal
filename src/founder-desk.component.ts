@@ -204,5 +204,8 @@ export class FounderDesk extends GenesisComponent {
   }
   protected override async disconnectAdminWallet(){this.wallet.forgetAdminProvider();}
   override async logout(){this.remote.reset();this.native.reset();this.receipt.set(null);this.receive.set(null);await super.logout();}
-  override ngOnDestroy(){this.remote.reset();this.native.reset();super.ngOnDestroy();}
+  override ngOnDestroy(){
+    // Releasing this view is not an explicit sign-out from an approved Desk pairing.
+    this.remote.reset(true);this.native.reset(true);super.ngOnDestroy();
+  }
 }

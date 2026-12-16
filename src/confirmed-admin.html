@@ -27,9 +27,26 @@
       <small>Use only on a private device. Leave unchecked to reuse Sage or Base WalletConnect in this tab only.</small>
     </div>
   }
-  <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
-  <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
-  @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div>@if(!propertiesDesk()){
+  @if(!propertiesDesk() && savedWallet() && !chooseWallet()){
+    <p>Continue with your saved wallet. You’ll review a new sign-in message to reopen the Desk.</p>
+    <div class="wallet-actions">
+      @if(savedWallet()!=='Sage'){
+        <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Continue with WalletConnect</button>
+      }
+      @if(savedWallet()!=='Base WalletConnect'){
+        <button type="button" [disabled]="busy()" (click)="login()">Continue with Sage</button>
+      }
+      @if(retryWallet();as kind){
+        <button type="button" [disabled]="busy()" (click)="login(kind==='walletconnect'?'walletconnect':undefined,true)">Use a new pairing link</button>
+      }
+      <button type="button" [disabled]="busy()" (click)="chooseWallet.set(true)">Choose another wallet</button>
+    </div>
+  }@else{
+    <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="login()">Sign in with Sage</button>
+    <button type="button" [disabled]="busy()" (click)="login('walletconnect')">Sign in with Base WalletConnect</button>
+    @for(w of wallets();track w.provider){<button type="button" [disabled]="busy()" (click)="login(w)">Sign in with {{w.label}}</button>}</div>
+  }
+  @if(!propertiesDesk()){
     <p class="desk-hint">Check every request in your wallet. Decline blind signing.</p>
     <details class="desk-help"><summary>Using a hardware wallet?</summary>
       <p>Pair a compatible companion app on Base or choose its browser extension. Sage supports Chia identity transactions. Chia Blockchain supports founder enrollment and vault confirmation.</p>
@@ -65,6 +82,9 @@
 </details>
   }
   @if(holderDesk()){
+    @if(pairedSeat() && remote.holderAccess(holderSession()!.wallet)==='disconnected'){
+      <button type="button" [disabled]="busy()" (click)="repairPair()">Reconnect WalletConnect</button>
+    }
     <button type="button" (click)="logout()">Sign out of holder review</button>
     @if(holderScope();as scope){
       <solslot-mainnet-holder-desk (expiredLogin)="expire()" [scope]="scope" [session]="holderSession()!" [wallets]="wallets()" [linkedBallot]="linkedBallot"/>
@@ -78,7 +98,13 @@
     <button type="button" (click)="showBatches.set(!showBatches())">{{showBatches() ? 'Hide SOLS orders' : 'Review SOLS purchase batches'}}</button>
     @if(showBatches()){<solslot-generation-sols-batches /> }
   }
-  @if(pairedSeat()){<button type="button" [disabled]="busy()" (click)="repairPair()">Pair my Base wallet again</button>}
+  @if(pairedSeat()){
+    @if(remote.holderAccess(holderSession()!.wallet)==='disconnected'){
+      <button type="button" [disabled]="busy()" (click)="repairPair()">Reconnect WalletConnect</button>
+    }@else{
+      <p role="status">Connected with WalletConnect on Base</p>
+    }
+  }
   <div class="wallet-actions"><button type="button" [disabled]="busy()" (click)="refresh()">Check saved approvals</button><button type="button" (click)="logout()">Sign out</button></div>
   @if(readinessSessionEnd();as expires){
     <solslot-sunnymeade-readiness [sessionEnd]="expires" [read]="readReadiness" [publication]="publicationSeat"/>

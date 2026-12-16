@@ -13,7 +13,11 @@ export class DeskActivity {
   readonly unavailable=signal(false);
   constructor(zone:NgZone,destroy:DestroyRef,private readonly expire:()=>void,private readonly renew:()=>Promise<void>){
     const activity=(event:Event)=>{
-      if(event.isTrusted && !document.hidden && this.deadline)this.last=this.time();
+      if(event.isTrusted && !document.hidden && this.deadline){
+        this.last=this.time();
+        // A phone wallet can background this tab before the next five-second tick.
+        if(this.deadline-this.last<=this.window)this.tick();
+      }
     };
     const tick=()=>this.tick();
     zone.runOutsideAngular(()=>{
@@ -21,11 +25,13 @@ export class DeskActivity {
       for(const name of ['pointerdown','keydown','wheel'])window.addEventListener(name,activity,{passive:true,capture:true});
       document.addEventListener('visibilitychange',tick);
       window.addEventListener('pageshow',tick);
+      window.addEventListener('focus',tick);
       destroy.onDestroy(()=>{
         window.clearInterval(interval);
         for(const name of ['pointerdown','keydown','wheel'])window.removeEventListener(name,activity,true);
         document.removeEventListener('visibilitychange',tick);
         window.removeEventListener('pageshow',tick);
+        window.removeEventListener('focus',tick);
         this.stop();
       });
     });
@@ -36,7 +42,7 @@ export class DeskActivity {
   }
   updated(expires:number){
     this.deadline=Math.min(expires,this.hardStop);
-    this.window=Math.min(120,Math.max(1,Math.floor((this.deadline-this.time())/4)));
+    this.window=Math.min(300,Math.max(1,Math.floor((this.deadline-this.time())/4)));
     this.warning.set(0);this.last=0;this.attempted=0;this.unavailable.set(false);
     return this.deadline;
   }
@@ -50,7 +56,7 @@ export class DeskActivity {
     const now=this.time();
     if(this.deadline<=now){this.stop();this.expire();return;}
     if(document.hidden || this.deadline-now>this.window)return;
-    this.warning.set(this.deadline);
+    if(this.deadline-now<=120 || this.unavailable())this.warning.set(this.deadline);
     if(this.canRenew() && this.last>this.attempted && this.last<=now && now-this.last<=120 &&
         now-this.attempted>=30 && !this.renewing())void this.renew();
   }

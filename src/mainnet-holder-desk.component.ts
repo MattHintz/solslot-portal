@@ -14,6 +14,7 @@ import {MainnetBallotScope,validateGenerationBallot} from './app/utils/generatio
 import {HolderHoldingsPicker,HolderAuthorizationRow} from './app/pages/admin/committee/holder-ballot-controls';
 import {GenerationAssetIntentComponent} from './app/components/admin-workspace/generation-asset-intent.component';
 import {CommitteeReviewLinkComponent} from './app/components/admin-workspace/committee-review-link.component';
+import {MainnetBaseWalletConnect,DeskError} from './app/services/mainnet-base-walletconnect.service';
 import {BrowserWallet} from './app/services/browser-wallets';
 
 export type HolderSession={wallet:string;key:string;token:string;expires:number;remote:boolean};
@@ -63,9 +64,11 @@ export class MainnetHolderDesk implements OnInit {
   readonly busy=signal(false);readonly message=signal('');readonly error=signal('');
   private readonly http=inject(HttpClient);private readonly native=inject(NativeFounderWallet);
   private readonly evm=inject(EvmWalletService);
+  readonly remote=inject(MainnetBaseWalletConnect);
+  readonly retryAccess=signal(false);
   readonly expiredLogin=output<void>();
   private active=true;
-  constructor(){inject(DestroyRef).onDestroy(()=>{this.active=false;});}
+  constructor(){inject(DestroyRef).onDestroy(()=>{this.active=false;this.remote.cancelAccess?.();});}
   ngOnInit(){
     if(this.linkedBallot())void this.restore(this.linkedBallot()!);
     else if(this.inline())void this.load();
@@ -86,7 +89,7 @@ export class MainnetHolderDesk implements OnInit {
     try{this.current(s);await action(s);}
     catch(e:any){
       if(this.active && e?.status===401 && this.session()===s && credential===s.token)this.expiredLogin.emit();
-      if(this.active)this.error.set(e?.status===401?'Your holder session expired. Sign in again to resume this review.':
+      if(this.active)this.error.set(e instanceof DeskError?e.message:e?.status===401?'Your holder session expired. Sign in again to resume this review.':
       e?.status===403?'This wallet is not authorized for these holdings.':
       e?.status===503?'Current Mainnet evidence is unavailable. Check the saved review again.':
       e?.status===409?'The proposal stage or selected holdings changed. Reload the holdings or saved review.':
@@ -176,7 +179,25 @@ export class MainnetHolderDesk implements OnInit {
     return (review.request.feeCapMojos!==openingSponsor.fee || (openingSponsor.terms?.expiresAt??0)>now()) && s.expires>now() && review.expiresAt>now() && review.stage==='AWAITING_HOLDER_SIGNATURES' &&
       row?.context.owner.publicKey===s.key && !review.signatures.some(v=>v.coinId===row.request.sgtCoinId);
   }
-  async sign(index:number,wallet?:BrowserWallet){await this.run(async s=>{
+  async allowEthereum(fresh=false){
+    await this.run(async s=>{
+      verify(s.remote && this.remote.holderAccess(s.wallet)==='permission');
+      this.retryAccess.set(false);
+      try{
+        const saved=await this.remote.enableEthereum(s.wallet,fresh);
+        this.current(s);
+        this.message.set('Ethereum Mainnet connected. Review your SGT lock when ready.'+
+          (saved?'':' This connection can only be used in this tab.'));
+      }catch(e){this.retryAccess.set(true);throw e;}
+    });
+  }
+  async copyAccess(){
+    const link=this.remote.accessUri();
+    if(!link)return;
+    try{await navigator.clipboard.writeText(link);this.message.set('Private link copied. Paste it only in your wallet.');}
+    catch{this.error.set('Select and copy the private link, then paste it in your wallet.');}
+  }
+  async sign(index:number,wallet?:BrowserWallet|'walletconnect'){await this.run(async s=>{
     const displayed=this.review();verify(displayed && this.canSign(displayed,index));
     const url='/'+displayed.packageId;
     const review=validateGenerationBallot(await this.call<GenerationBallotReview>(s,'GET',url),this.scope());
@@ -201,8 +222,12 @@ export class MainnetHolderDesk implements OnInit {
     if(row.context.owner.authType===1){
       verify(s.wallet==='chia_bls:'+key && !wallet);
       signature=await this.native.signSunnymeadeLock(s.wallet,row.request,row.context,recheck);
+    }else if(s.remote){
+      verify(wallet==='walletconnect' && s.wallet.toLowerCase()===row.context.owner.address);
+      signature=await this.remote.signHolderLock(s.wallet,row.request,row.context,recheck);
+      this.current(s);verify(this.remote.holderAccess(s.wallet)==='ready');
     }else{
-      verify(wallet && this.wallets().includes(wallet) && s.wallet.toLowerCase()===row.context.owner.address);
+      verify(wallet && wallet!=='walletconnect' && this.wallets().includes(wallet) && s.wallet.toLowerCase()===row.context.owner.address);
       const address=await this.evm.connectInjected(wallet.provider);this.current(s);verify(address.toLowerCase()===s.wallet.toLowerCase());
       signature=await this.evm.signGenerationSgt(row.request,row.context,recheck,'mainnet');
     }

@@ -188,7 +188,19 @@ export class ConfirmedAdmin {
   readonly activity=new DeskActivity(inject(NgZone),inject(DestroyRef),()=>this.expire(),()=>this.renew());
   readonly trust=signal(this.native.deskPairing?.trusted() || this.remote.deskPairing?.trusted() || false);
   readonly storageWarning=signal(false);
-  constructor(){const d=inject(DestroyRef);d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));d.onDestroy(()=>this.clearAuth());}
+  readonly chooseWallet=signal(false);
+  readonly retryWallet=signal<'sage'|'walletconnect'|null>(null);
+  constructor(){
+    const d=inject(DestroyRef);
+    d.onDestroy(watchBrowserWallets(ws=>this.wallets.set(ws)));
+    const lost=()=>{
+      this.clearAuth();
+      this.error.set('Wallet disconnected. Sign in with the same account to reopen this review.');
+    };
+    if(this.remote.onDeskLost)d.onDestroy(this.remote.onDeskLost(()=>{if(this.session?.remote)lost();}));
+    if(this.native.onDeskLost)d.onDestroy(this.native.onDeskLost(()=>{if(this.session?.wallet.startsWith('chia_bls:'))lost();}));
+    d.onDestroy(()=>this.clearAuth());
+  }
   savedWallet(){
     const sage=this.native.deskPairing?.saved(),base=this.remote.deskPairing?.saved();
     return sage&&base?'Sage and Base':sage?'Sage':base?'Base WalletConnect':'';
@@ -259,12 +271,24 @@ export class ConfirmedAdmin {
       if(ticket!==this.epoch && this.session && !this.holderDesk() && !this.propertiesDesk())void this.refresh();
     }
   }
-  async login(browser?:BrowserWallet|'walletconnect'){
+  async login(browser?:BrowserWallet|'walletconnect',fresh=false){
     if(this.session)return;
     await this.run(async()=>{
     const p=this.config(),epoch=this.epoch;check(p);const remote=browser==='walletconnect';if(browser && !remote)check(this.wallets().includes(browser));
-    if(!remote)this.remote.reset();if(browser)this.native.reset();
-    const wallet=remote?(await this.evm.connectMainnetPairedProvider(await this.remote.connect(!this.propertiesDesk()))).toLowerCase():browser?(await this.evm.connectInjected(browser.provider)).toLowerCase():await this.native.connect('sage','',true,!this.propertiesDesk());
+    this.retryWallet.set(null);
+    if(!remote)this.remote.reset(true);if(browser)this.native.reset(true);
+    let wallet:string;
+    try{
+      if(remote){
+        const connection=fresh?await this.remote.connect(true,true):await this.remote.connect(!this.propertiesDesk());
+        wallet=(await this.evm.connectMainnetPairedProvider(connection)).toLowerCase();
+      }else if(browser)wallet=(await this.evm.connectInjected(browser.provider)).toLowerCase();
+      else wallet=fresh?await this.native.connect('sage','',true,true,true):await this.native.connect('sage','',true,!this.propertiesDesk());
+    }catch(error){
+      if(this.epoch===epoch && !this.propertiesDesk() && (remote||!browser) && this.savedWallet())
+        this.retryWallet.set(remote?'walletconnect':'sage');
+      throw error;
+    }
     const slot=p!.daily.findIndex(k=>k.length===98?'chia_bls:'+k===wallet:computeAddress(k).toLowerCase()===wallet);
     check(slot>=0&&epoch===this.epoch);const auth_type=browser?'evm':'chia_bls';
     const c=await this.request('POST','/admin/auth/challenge',{owner:wallet,auth_type});check(epoch===this.epoch && mainnetDigest(c.nonce) && c.expires_at>now() && c.expires_at<=now()+610);
@@ -283,9 +307,11 @@ export class ConfirmedAdmin {
     check(epoch===this.epoch&&a.owner===wallet && a.authority_slot===slot && a.compressed_pubkey===p!.daily[slot] && typeof a.jwt==='string' && a.jwt.length>0 &&
       Number.isSafeInteger(a.expires_at)&&a.expires_at>now()&&a.expires_at<=now()+43200);
     if(!this.propertiesDesk()){
+      if(browser)check(this.evm.address()?.toLowerCase()===wallet);
       if(remote){this.remote.assertAccount(wallet);this.remember(this.remote);}
       else if(!browser){this.native.assertDeskWallet(wallet);this.remember(this.native);}
     }
+    this.chooseWallet.set(false);
     this.session={wallet,key:p!.daily[slot],slot,token:a.jwt,expires:a.expires_at,remote};this.seat.set(slot+1);
     ++this.loginId;
     if(!this.propertiesDesk())this.activity.start(a.expires_at);
@@ -381,8 +407,8 @@ export class ConfirmedAdmin {
   pairedSeat(){return this.session?.remote===true;}
   async repairPair(){await this.run(async()=>{
     const s=this.selected(this.session);if(!s.remote)throw new Error('Sign in with your enrolled wallet.');
-    this.remote.reset();
-    const address=await this.evm.connectMainnetPairedProvider(await this.remote.connect(true));
+    check(this.remote.holderAccess(s.wallet)==='disconnected');
+    const address=await this.evm.connectMainnetPairedProvider(await this.remote.connect(true,true));
     this.selected(s);
     if(address.toLowerCase()!==s.wallet){this.remote.reset();throw new Error('This is a different Base account. Pair the account enrolled for this seat.');}
     this.remote.assertAccount(s.wallet);this.remember(this.remote);this.notice.set('Your Base wallet is connected. Reopen your saved review when ready.');
@@ -413,13 +439,14 @@ export class ConfirmedAdmin {
     await this.selectReview(saved);
   });}
   private clearAuth(){
+    this.remote.cancelAccess?.();
     ++this.loginId;this.activity.stop();this.clearOpening();this.showBatches.set(false);this.epoch++;
     if(this.session){this.session.token='';this.session.expires=0;}
     this.session=undefined;this.rows.set([]);this.chosen.set(null);this.seat.set(null);this.notice.set('');
     this.storageWarning.set(false);
   }
   logout(){
-    this.clearAuth();this.error.set('');this.trust.set(false);
+    this.clearAuth();this.error.set('');this.trust.set(false);this.retryWallet.set(null);this.chooseWallet.set(false);
     this.native.deskPairing.clear();this.remote.deskPairing.clear();
     this.native.reset();this.remote.reset();this.evm.forgetAdminProvider?.();
   }
